@@ -238,14 +238,16 @@ function EventShareContent() {
           {/* Event Details */}
           <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
             {event.flyerUrl ? (
-              <div className="relative bg-slate-950">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={event.flyerUrl}
-                  alt={`${event.title} flyer`}
-                  className="max-h-96 w-full object-cover"
-                />
-                <div className="bg-gradient-to-t from-slate-950 via-slate-950/75 to-transparent px-6 pb-6 pt-12 text-white sm:px-8">
+              <div className="overflow-hidden bg-slate-950">
+                <div className="flex justify-center bg-gradient-to-b from-slate-900 to-slate-950 p-4 sm:p-6">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={event.flyerUrl}
+                    alt={`${event.title} flyer`}
+                    className="max-h-[540px] w-auto rounded-2xl object-contain shadow-2xl"
+                  />
+                </div>
+                <div className="px-6 pb-6 pt-2 text-white sm:px-8">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold backdrop-blur-sm">
                       {event.category}

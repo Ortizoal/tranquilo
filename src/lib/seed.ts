@@ -1,19 +1,44 @@
 import type { TranquiloEvent, Registration, UserProfile } from '@/types';
 
 export const SEED_USER_KEY = 'tranquilo_demo_user_v1';
-export const SEED_EVENTS_KEY = 'tranquilo_demo_events_v1';
+export const SEED_EVENTS_KEY = 'tranquilo_demo_events_v2';
 export const SEED_REGISTRATIONS_KEY = 'tranquilo_demo_registrations_v1';
 
 export const DEMO_EXECUTIVE_USER: UserProfile = {
   uid: 'demo_exec_1',
-  email: 'exec@department.edu',
-  displayName: 'Department Executive',
+  email: 'exec@istsa-atu.edu.gh',
+  displayName: 'The 2nd ISTSA Administration',
   role: 'executive',
-  department: 'Computer Science',
+  department: 'ISTSA — ATU',
   createdAt: '2026-12-01T09:00:00.000Z',
 };
 
 export const INITIAL_EVENTS: TranquiloEvent[] = [
+  {
+    id: 'evt_tech_girls_2027',
+    slug: 'tech-girls-conference-2027',
+    title: 'Tech Girls Conference 2027',
+    description:
+      'Accra Technical University — Information Systems & Technology Students Association (ISTSA) presents Tech Girls Conference 2027!\n\nSomething big is coming! Join women in tech, student innovators, industry mentors, and department executives for inspiring keynotes, hands-on tech sessions, and networking. Follow ISTSA on TikTok & Instagram @voiceofistsa.atu and on X @voiceofistsa for speaker announcements.',
+    category: 'Seminar',
+    date: '2027-03-12',
+    startTime: '09:00',
+    endTime: '15:00',
+    venue: 'ATU Main Auditorium, Accra',
+    department: 'ISTSA — ATU',
+    capacity: 300,
+    registeredCount: 42,
+    checkedInCount: 0,
+    coverColor: 'from-purple-700 via-fuchsia-600 to-indigo-800',
+    flyerUrl: '/flyers/tech-girls-conference-2027.jpg',
+    status: 'published',
+    organizerId: 'demo_exec_1',
+    organizerName: 'The 2nd ISTSA Administration',
+    organizerEmail: 'exec@istsa-atu.edu.gh',
+    volunteerEmails: ['volunteer@department.edu'],
+    createdAt: '2026-12-29T14:44:00.000Z',
+    updatedAt: '2026-12-29T14:44:00.000Z',
+  },
   {
     id: 'evt_freshers_orient',
     slug: 'department-orientation-2027',
