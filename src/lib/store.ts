@@ -9,6 +9,7 @@ import {
   query,
   where,
   increment,
+  runTransaction,
 } from 'firebase/firestore';
 import { getFirebaseDb, isFirebaseConfigured } from './firebase';
 import {
@@ -502,15 +503,47 @@ export async function checkInByTicketCode(params: {
   };
 
   if (db) {
-    await updateDoc(doc(db, 'registrations', registration.id), {
-      checkedIn: true,
-      checkedInAt: now,
-      checkedInBy: params.checkedInBy,
+    const regRef = doc(db, 'registrations', registration.id);
+    const eventRef = doc(db, 'events', registration.eventId);
+
+    const txResult = await runTransaction(db, async (tx) => {
+      const freshSnap = await tx.get(regRef);
+      if (!freshSnap.exists()) {
+        return {
+          status: 'not_found' as const,
+          message: `No registration found for code ${ticketCode}.`,
+        };
+      }
+      const freshReg = { id: freshSnap.id, ...(freshSnap.data() as Omit<Registration, 'id'>) };
+      if (freshReg.checkedIn) {
+        return {
+          status: 'already_checked_in' as const,
+          message: `${freshReg.attendeeName} was already checked in.`,
+          registration: freshReg,
+        };
+      }
+      tx.update(regRef, {
+        checkedIn: true,
+        checkedInAt: now,
+        checkedInBy: params.checkedInBy,
+      });
+      tx.update(eventRef, {
+        checkedInCount: increment(1),
+        updatedAt: now,
+      });
+      return {
+        status: 'success' as const,
+        message: `${freshReg.attendeeName} checked in successfully!`,
+        registration: {
+          ...freshReg,
+          checkedIn: true,
+          checkedInAt: now,
+          checkedInBy: params.checkedInBy,
+        },
+      };
     });
-    await updateDoc(doc(db, 'events', registration.eventId), {
-      checkedInCount: increment(1),
-      updatedAt: now,
-    });
+
+    return txResult;
   } else {
     const regs = readLocalRegistrations();
     const rIdx = regs.findIndex((r) => r.id === registration!.id);

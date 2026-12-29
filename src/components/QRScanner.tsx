@@ -15,10 +15,15 @@ export function QRScanner({ onScan, paused = false }: QRScannerProps) {
     isScanning: boolean;
   } | null>(null);
   const lastScannedRef = useRef<{ text: string; time: number }>({ text: '', time: 0 });
+  const pausedRef = useRef(paused);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string>('');
   const [starting, setStarting] = useState(false);
   const [manualCode, setManualCode] = useState('');
+
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
 
   const stopCamera = useCallback(async () => {
     const inst = scannerRef.current;
@@ -49,12 +54,12 @@ export function QRScanner({ onScan, paused = false }: QRScannerProps) {
         { facingMode: 'environment' },
         { fps: 10, qrbox: { width: 240, height: 240 } },
         (decodedText: string) => {
-          if (paused) return;
+          if (pausedRef.current) return;
           const now = Date.now();
-          // Debounce duplicate consecutive scans for 2.5 seconds
+          // Debounce duplicate consecutive scans for 4 seconds
           if (
             decodedText === lastScannedRef.current.text &&
-            now - lastScannedRef.current.time < 2500
+            now - lastScannedRef.current.time < 4000
           ) {
             return;
           }

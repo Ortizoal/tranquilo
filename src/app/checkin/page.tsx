@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, Suspense } from 'react';
+import React, { useEffect, useRef, useState, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -30,6 +30,7 @@ function CheckInContent() {
   const [lastResult, setLastResult] = useState<CheckInResult | null>(null);
   const [history, setHistory] = useState<Array<CheckInResult & { time: string }>>([]);
   const [processing, setProcessing] = useState(false);
+  const processingRef = useRef(false);
 
   useEffect(() => {
     const load = async () => {
@@ -48,7 +49,8 @@ function CheckInContent() {
 
   const handleScan = useCallback(
     async (rawCode: string) => {
-      if (processing) return;
+      if (processingRef.current) return;
+      processingRef.current = true;
       setProcessing(true);
       try {
         const result = await checkInByTicketCode({
@@ -58,20 +60,34 @@ function CheckInContent() {
           allowedEventIds: events.map((e) => e.id),
         });
         setLastResult(result);
-        setHistory((prev) => [
-          { ...result, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) },
-          ...prev.slice(0, 9),
-        ]);
+        const nowStr = new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        setHistory((prev) => {
+          const last = prev[0];
+          const sameCode =
+            last?.registration?.ticketCode &&
+            result.registration?.ticketCode &&
+            last.registration.ticketCode === result.registration.ticketCode;
+          // Don't spam Recent Scans with back-to-back duplicate entries for the same ticket
+          if (sameCode && (result.status === 'already_checked_in' || last.status === result.status)) {
+            return prev;
+          }
+          return [{ ...result, time: nowStr }, ...prev.slice(0, 9)];
+        });
       } catch (err) {
         setLastResult({
           status: 'not_found',
           message: err instanceof Error ? err.message : 'Check-in failed. Please try again.',
         });
       } finally {
+        processingRef.current = false;
         setProcessing(false);
       }
     },
-    [processing, selectedEventId, user]
+    [events, selectedEventId, user]
   );
 
   if (!user && !isDemoMode) {

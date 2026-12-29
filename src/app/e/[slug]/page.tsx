@@ -64,12 +64,19 @@ function EventShareContent() {
       .finally(() => setLoading(false));
   }, [slug]);
 
+  const isHost = Boolean(
+    user &&
+      event &&
+      (user.uid === event.organizerId ||
+        user.email.toLowerCase() === event.organizerEmail.toLowerCase())
+  );
+
   useEffect(() => {
-    if (user) {
+    if (user && event && !isHost) {
       setAttendeeName((prev) => prev || user.displayName);
       setAttendeeEmail((prev) => prev || user.email);
     }
-  }, [user]);
+  }, [user, event, isHost]);
 
   const handleCopyLink = async () => {
     if (!event) return;
@@ -87,6 +94,14 @@ function EventShareContent() {
     e.preventDefault();
     if (!event) return;
     setError('');
+
+    if (attendeeEmail.trim().toLowerCase() === event.organizerEmail.toLowerCase()) {
+      setError(
+        'As the host of this event, you cannot register with your own email. Enter another attendee’s details to register them on their behalf.'
+      );
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -346,6 +361,13 @@ function EventShareContent() {
             <p className="mt-1 text-sm text-slate-600">
               You&apos;ll receive a confirmation email with your scannable QR code ticket.
             </p>
+
+            {isHost && (
+              <div className="mt-4 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs text-teal-900">
+                <strong>You&apos;re hosting this event.</strong> Your details aren&apos;t pre-filled — enter
+                another attendee&apos;s info below to register them on their behalf.
+              </div>
+            )}
 
             {error && (
               <div
