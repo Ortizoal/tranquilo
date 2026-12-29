@@ -191,17 +191,40 @@ export default function HomePage() {
                   key={evt.id}
                   className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
                 >
-                  <div className={`bg-gradient-to-br ${evt.coverColor} p-5 text-white`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold backdrop-blur-sm">
-                        {evt.category}
-                      </span>
-                      <span className="text-xs font-medium text-white/90">{evt.department}</span>
+                  {evt.flyerUrl ? (
+                    <div className="relative h-44 w-full overflow-hidden bg-slate-900">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={evt.flyerUrl}
+                        alt={`${evt.title} flyer`}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent" />
+                      <div className="absolute left-4 right-4 top-3 flex items-center justify-between gap-2">
+                        <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-xs font-semibold text-slate-900 shadow-sm">
+                          {evt.category}
+                        </span>
+                        <span className="rounded-full bg-slate-950/60 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-sm">
+                          {evt.department}
+                        </span>
+                      </div>
+                      <h3 className="absolute bottom-3 left-4 right-4 line-clamp-2 text-lg font-bold leading-snug text-white drop-shadow-sm">
+                        {evt.title}
+                      </h3>
                     </div>
-                    <h3 className="mt-4 line-clamp-2 text-xl font-bold leading-snug">
-                      {evt.title}
-                    </h3>
-                  </div>
+                  ) : (
+                    <div className={`bg-gradient-to-br ${evt.coverColor} p-5 text-white`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-semibold backdrop-blur-sm">
+                          {evt.category}
+                        </span>
+                        <span className="text-xs font-medium text-white/90">{evt.department}</span>
+                      </div>
+                      <h3 className="mt-4 line-clamp-2 text-xl font-bold leading-snug">
+                        {evt.title}
+                      </h3>
+                    </div>
+                  )}
 
                   <div className="flex flex-1 flex-col p-5">
                     <p className="line-clamp-2 text-sm text-slate-600">{evt.description}</p>

@@ -21,7 +21,12 @@ import {
 import { useAuth } from '@/components/AuthProvider';
 import { QRTicketCard } from '@/components/QRTicketCard';
 import type { TranquiloEvent, Registration, SendTicketResponse } from '@/types';
-import { formatEventDate, formatTime, getShareableUrl } from '@/lib/utils';
+import {
+  formatEventDate,
+  formatTime,
+  getShareableUrl,
+  PROGRAM_SUGGESTIONS,
+} from '@/lib/utils';
 
 function EventShareContent() {
   const params = useParams<{ slug: string }>();
@@ -35,7 +40,8 @@ function EventShareContent() {
   // Registration form state
   const [attendeeName, setAttendeeName] = useState('');
   const [attendeeEmail, setAttendeeEmail] = useState('');
-  const [studentId, setStudentId] = useState('');
+  const [contact, setContact] = useState('');
+  const [program, setProgram] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [ticket, setTicket] = useState<Registration | null>(null);
@@ -79,7 +85,8 @@ function EventShareContent() {
         event,
         attendeeName,
         attendeeEmail,
-        studentId,
+        contact,
+        program,
         userId: user?.uid ?? null,
       });
 
@@ -100,7 +107,8 @@ function EventShareContent() {
             eventVenue: reg.eventVenue,
             eventSlug: reg.eventSlug,
             ticketCode: reg.ticketCode,
-            studentId: reg.studentId,
+            contact: reg.contact,
+            program: reg.program,
           }),
         });
         const data = (await res.json()) as SendTicketResponse;
@@ -210,7 +218,8 @@ function EventShareContent() {
                 setTicket(null);
                 setAttendeeName('');
                 setAttendeeEmail('');
-                setStudentId('');
+                setContact('');
+                setProgram('');
               }}
               className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
             >
@@ -228,18 +237,41 @@ function EventShareContent() {
         <div className="grid gap-8 lg:grid-cols-[1.25fr_0.9fr]">
           {/* Event Details */}
           <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-            <div className={`bg-gradient-to-br ${event.coverColor} px-6 py-8 text-white sm:px-8`}>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold backdrop-blur-sm">
-                  {event.category}
-                </span>
-                <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium">
-                  {event.department}
-                </span>
+            {event.flyerUrl ? (
+              <div className="relative bg-slate-950">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={event.flyerUrl}
+                  alt={`${event.title} flyer`}
+                  className="max-h-96 w-full object-cover"
+                />
+                <div className="bg-gradient-to-t from-slate-950 via-slate-950/75 to-transparent px-6 pb-6 pt-12 text-white sm:px-8">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold backdrop-blur-sm">
+                      {event.category}
+                    </span>
+                    <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium">
+                      {event.department}
+                    </span>
+                  </div>
+                  <h1 className="mt-3 text-3xl font-bold leading-tight">{event.title}</h1>
+                  <p className="mt-1 text-sm text-white/90">Hosted by {event.organizerName}</p>
+                </div>
               </div>
-              <h1 className="mt-4 text-3xl font-bold leading-tight">{event.title}</h1>
-              <p className="mt-2 text-sm text-white/90">Hosted by {event.organizerName}</p>
-            </div>
+            ) : (
+              <div className={`bg-gradient-to-br ${event.coverColor} px-6 py-8 text-white sm:px-8`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold backdrop-blur-sm">
+                    {event.category}
+                  </span>
+                  <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium">
+                    {event.department}
+                  </span>
+                </div>
+                <h1 className="mt-4 text-3xl font-bold leading-tight">{event.title}</h1>
+                <p className="mt-2 text-sm text-white/90">Hosted by {event.organizerName}</p>
+              </div>
+            )}
 
             <div className="space-y-6 p-6 sm:p-8">
               <div className="grid gap-4 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
@@ -351,17 +383,46 @@ function EventShareContent() {
                 </div>
 
                 <div>
-                  <label htmlFor="reg-student-id" className="block text-sm font-medium text-slate-700">
-                    Student / Staff ID <span className="text-slate-400">(optional)</span>
+                  <label htmlFor="reg-contact" className="block text-sm font-medium text-slate-700">
+                    Contact (Phone number)
                   </label>
                   <input
-                    id="reg-student-id"
-                    type="text"
-                    value={studentId}
-                    onChange={(e) => setStudentId(e.target.value)}
-                    placeholder="e.g. CS-2027-042"
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                    id="reg-contact"
+                    type="tel"
+                    required
+                    autoComplete="tel"
+                    value={contact}
+                    onChange={(e) => setContact(e.target.value)}
+                    placeholder="e.g. 024 555 0142"
+                    className="field-input mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
                   />
+                  <p className="field-error mt-1 text-xs text-rose-600">
+                    Please enter your phone contact.
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="reg-program" className="block text-sm font-medium text-slate-700">
+                    Class or Program
+                  </label>
+                  <input
+                    id="reg-program"
+                    type="text"
+                    required
+                    list="tranquilo-program-list"
+                    value={program}
+                    onChange={(e) => setProgram(e.target.value)}
+                    placeholder="e.g. Cybersecurity, Applied Informatics, Diploma in IT"
+                    className="field-input mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  />
+                  <datalist id="tranquilo-program-list">
+                    {PROGRAM_SUGGESTIONS.map((item) => (
+                      <option key={item} value={item} />
+                    ))}
+                  </datalist>
+                  <p className="field-error mt-1 text-xs text-rose-600">
+                    Please enter your class or program.
+                  </p>
                 </div>
 
                 <button

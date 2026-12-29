@@ -296,7 +296,8 @@ export async function registerForEvent(params: {
   event: TranquiloEvent;
   attendeeName: string;
   attendeeEmail: string;
-  studentId?: string;
+  contact: string;
+  program: string;
   userId?: string | null;
 }): Promise<Registration> {
   const normalizedEmail = params.attendeeEmail.trim().toLowerCase();
@@ -314,7 +315,8 @@ export async function registerForEvent(params: {
     eventVenue: params.event.venue,
     attendeeName: params.attendeeName.trim(),
     attendeeEmail: normalizedEmail,
-    studentId: params.studentId?.trim() || '',
+    contact: params.contact.trim(),
+    program: params.program.trim(),
     userId: params.userId ?? null,
     ticketCode,
     checkedIn: false,

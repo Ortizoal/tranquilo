@@ -35,6 +35,7 @@ export interface TranquiloEvent {
   registeredCount: number;
   checkedInCount: number;
   coverColor: string;
+  flyerUrl?: string;
   status: EventStatus;
   organizerId: string;
   organizerName: string;
@@ -54,7 +55,8 @@ export interface Registration {
   eventVenue: string;
   attendeeName: string;
   attendeeEmail: string;
-  studentId?: string;
+  contact: string;
+  program: string;
   userId: string | null;
   ticketCode: string;
   checkedIn: boolean;

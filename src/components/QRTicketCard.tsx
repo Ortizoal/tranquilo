@@ -63,9 +63,14 @@ export function QRTicketCard({ registration, emailMessage }: QRTicketCardProps) 
             <p className="text-xs font-medium uppercase tracking-wider text-slate-500">Attendee</p>
             <p className="text-lg font-semibold text-slate-900">{registration.attendeeName}</p>
             <p className="text-sm text-slate-600">{registration.attendeeEmail}</p>
-            {registration.studentId && (
+            {registration.contact && (
               <p className="mt-0.5 text-xs font-medium text-slate-500">
-                ID: {registration.studentId}
+                Contact: {registration.contact}
+              </p>
+            )}
+            {registration.program && (
+              <p className="mt-0.5 text-xs font-medium text-teal-700">
+                {registration.program}
               </p>
             )}
           </div>

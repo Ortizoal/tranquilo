@@ -73,12 +73,56 @@ export const EVENT_CATEGORIES: EventCategory[] = [
   'Other',
 ];
 
+export const PROGRAM_SUGGESTIONS = [
+  'Cybersecurity',
+  'Applied Informatics',
+  'Diploma in IT',
+  'Computer Science',
+  'Software Engineering',
+  'Information Technology',
+  'Data Science',
+  'Networking & Telecom',
+] as const;
+
+export async function compressImageToDataUrl(
+  file: File,
+  maxWidth = 1200,
+  quality = 0.8
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Selected file is not a valid image.'));
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const width = Math.round(img.width * scale);
+        const height = Math.round(img.height * scale);
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(reader.result as string);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function exportAttendeesCsv(
   eventTitle: string,
   rows: Array<{
     attendeeName: string;
     attendeeEmail: string;
-    studentId?: string;
+    contact?: string;
+    program?: string;
     ticketCode: string;
     checkedIn: boolean;
     checkedInAt: string | null;
@@ -89,7 +133,8 @@ export function exportAttendeesCsv(
   const header = [
     'Name',
     'Email',
-    'Student ID',
+    'Contact',
+    'Class / Program',
     'Ticket Code',
     'Checked In',
     'Checked In At',
@@ -106,7 +151,8 @@ export function exportAttendeesCsv(
       [
         escape(r.attendeeName),
         escape(r.attendeeEmail),
-        escape(r.studentId),
+        escape(r.contact),
+        escape(r.program),
         escape(r.ticketCode),
         escape(r.checkedIn ? 'Yes' : 'No'),
         escape(r.checkedInAt),

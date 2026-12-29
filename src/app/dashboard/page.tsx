@@ -14,6 +14,7 @@ import {
   Settings2,
   ShieldCheck,
   X,
+  ImagePlus,
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { createEvent, deleteEvent, listManagedEvents } from '@/lib/store';
@@ -21,6 +22,7 @@ import type { EventCategory, TranquiloEvent } from '@/types';
 import {
   COVER_THEMES,
   EVENT_CATEGORIES,
+  compressImageToDataUrl,
   formatEventDate,
   formatTime,
   getShareableUrl,
@@ -46,6 +48,8 @@ export default function DashboardPage() {
   const [department, setDepartment] = useState('Computer Science');
   const [capacity, setCapacity] = useState(100);
   const [coverColor, setCoverColor] = useState<string>(COVER_THEMES[0].value);
+  const [flyerUrl, setFlyerUrl] = useState<string>('');
+  const [flyerError, setFlyerError] = useState<string>('');
   const [volunteerEmailsInput, setVolunteerEmailsInput] = useState('');
 
   const loadEvents = useCallback(async () => {
@@ -85,6 +89,26 @@ export default function DashboardPage() {
     }
   };
 
+  const handleFlyerChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setFlyerError('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFlyerError('Please select a valid image file (PNG, JPG, or WebP).');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setFlyerError('Image is too large. Please pick a file under 8 MB.');
+      return;
+    }
+    try {
+      const compressed = await compressImageToDataUrl(file, 1200, 0.8);
+      setFlyerUrl(compressed);
+    } catch (err) {
+      setFlyerError(err instanceof Error ? err.message : 'Could not process image.');
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
@@ -106,6 +130,7 @@ export default function DashboardPage() {
         department: department.trim() || 'Department',
         capacity: Math.max(1, Number(capacity) || 100),
         coverColor,
+        ...(flyerUrl ? { flyerUrl } : {}),
         status: 'published',
         organizerId: user.uid,
         organizerName: user.displayName,
@@ -116,6 +141,8 @@ export default function DashboardPage() {
       setTitle('');
       setDescription('');
       setVenue('');
+      setFlyerUrl('');
+      setFlyerError('');
       setVolunteerEmailsInput('');
       dialogRef.current?.close();
       await loadEvents();
@@ -237,29 +264,39 @@ export default function DashboardPage() {
                 key={evt.id}
                 className="flex flex-col gap-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200">
-                      {evt.category}
-                    </span>
-                    <span className="text-xs text-slate-500">
-                      {formatEventDate(evt.date)} · {formatTime(evt.startTime)} · {evt.venue}
-                    </span>
-                  </div>
-                  <h2 className="mt-2 truncate text-xl font-bold text-slate-900">{evt.title}</h2>
-                  <div className="mt-3 flex flex-wrap items-center gap-4 text-xs font-medium text-slate-600">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Users className="h-4 w-4 text-teal-600" aria-hidden="true" />
-                      {evt.registeredCount} / {evt.capacity} registered
-                    </span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <QrCode className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                      {evt.checkedInCount} checked in ({pct}%)
-                    </span>
-                    <span>
-                      {evt.volunteerEmails.length}{' '}
-                      {evt.volunteerEmails.length === 1 ? 'volunteer' : 'volunteers'} assigned
-                    </span>
+                <div className="flex min-w-0 flex-1 items-start gap-4">
+                  {evt.flyerUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={evt.flyerUrl}
+                      alt={`${evt.title} flyer`}
+                      className="hidden h-16 w-16 shrink-0 rounded-xl border border-slate-200 object-cover sm:block"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200">
+                        {evt.category}
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        {formatEventDate(evt.date)} · {formatTime(evt.startTime)} · {evt.venue}
+                      </span>
+                    </div>
+                    <h2 className="mt-2 truncate text-xl font-bold text-slate-900">{evt.title}</h2>
+                    <div className="mt-3 flex flex-wrap items-center gap-4 text-xs font-medium text-slate-600">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Users className="h-4 w-4 text-teal-600" aria-hidden="true" />
+                        {evt.registeredCount} / {evt.capacity} registered
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <QrCode className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                        {evt.checkedInCount} checked in ({pct}%)
+                      </span>
+                      <span>
+                        {evt.volunteerEmails.length}{' '}
+                        {evt.volunteerEmails.length === 1 ? 'volunteer' : 'volunteers'} assigned
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -493,7 +530,58 @@ export default function DashboardPage() {
           </div>
 
           <div>
-            <p className="mb-2 text-sm font-medium text-slate-700">Card color theme</p>
+            <p className="mb-1.5 text-sm font-medium text-slate-700">
+              Event picture or flyer <span className="text-slate-400">(optional)</span>
+            </p>
+            {flyerUrl ? (
+              <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={flyerUrl}
+                  alt="Event flyer preview"
+                  className="max-h-48 w-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => setFlyerUrl('')}
+                  className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-lg bg-slate-900/80 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm hover:bg-slate-900"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Remove</span>
+                </button>
+              </div>
+            ) : (
+              <label
+                htmlFor="evt-flyer"
+                className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center transition hover:border-teal-500 hover:bg-teal-50/40"
+              >
+                <ImagePlus className="h-6 w-6 text-teal-600" aria-hidden="true" />
+                <span className="text-xs font-semibold text-slate-800">
+                  Click to upload an event flyer or cover photo
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  PNG, JPG, or WebP · automatically resized for fast loading
+                </span>
+                <input
+                  id="evt-flyer"
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handleFlyerChange(e)}
+                  className="sr-only"
+                />
+              </label>
+            )}
+            {flyerError && (
+              <p role="alert" className="mt-1.5 text-xs font-medium text-rose-600">
+                {flyerError}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <p className="mb-2 text-sm font-medium text-slate-700">
+              Card color theme <span className="text-slate-400">(fallback if no flyer)</span>
+            </p>
             <div className="flex flex-wrap gap-2">
               {COVER_THEMES.map((theme) => (
                 <button

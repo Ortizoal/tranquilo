@@ -72,7 +72,8 @@ function ManageEventContent() {
         r.attendeeName.toLowerCase().includes(q) ||
         r.attendeeEmail.toLowerCase().includes(q) ||
         r.ticketCode.toLowerCase().includes(q) ||
-        (r.studentId || '').toLowerCase().includes(q)
+        (r.contact || '').toLowerCase().includes(q) ||
+        (r.program || '').toLowerCase().includes(q)
     );
   }, [registrations, search]);
 
@@ -182,15 +183,25 @@ function ManageEventContent() {
       {/* Header Card */}
       <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200">
-              {event.category}
-            </span>
-            <h1 className="mt-3 text-2xl font-bold text-slate-900 sm:text-3xl">{event.title}</h1>
-            <p className="mt-1 text-sm text-slate-600">
-              {formatEventDate(event.date)} · {formatTime(event.startTime)} –{' '}
-              {formatTime(event.endTime)} · {event.venue}
-            </p>
+          <div className="flex items-start gap-4">
+            {event.flyerUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={event.flyerUrl}
+                alt={`${event.title} flyer`}
+                className="hidden h-20 w-20 shrink-0 rounded-2xl border border-slate-200 object-cover sm:block"
+              />
+            )}
+            <div>
+              <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200">
+                {event.category}
+              </span>
+              <h1 className="mt-3 text-2xl font-bold text-slate-900 sm:text-3xl">{event.title}</h1>
+              <p className="mt-1 text-sm text-slate-600">
+                {formatEventDate(event.date)} · {formatTime(event.startTime)} –{' '}
+                {formatTime(event.endTime)} · {event.venue}
+              </p>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-4 rounded-2xl bg-slate-50 p-4 text-center">
@@ -273,7 +284,7 @@ function ManageEventContent() {
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Name, email, or ticket code..."
+                placeholder="Name, email, contact, program, or code..."
                 className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
               />
             </div>
@@ -289,6 +300,7 @@ function ManageEventContent() {
                 <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
                     <th className="px-5 py-3">Attendee</th>
+                    <th className="px-5 py-3">Contact &amp; Program</th>
                     <th className="px-5 py-3">Ticket Code</th>
                     <th className="px-5 py-3">Status</th>
                     <th className="px-5 py-3 text-right">Action</th>
@@ -300,9 +312,12 @@ function ManageEventContent() {
                       <td className="px-5 py-3.5">
                         <p className="font-semibold text-slate-900">{reg.attendeeName}</p>
                         <p className="text-xs text-slate-500">{reg.attendeeEmail}</p>
-                        {reg.studentId && (
-                          <p className="text-[11px] text-slate-400">ID: {reg.studentId}</p>
-                        )}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <p className="text-xs font-semibold text-teal-800">
+                          {reg.program || '—'}
+                        </p>
+                        <p className="text-xs text-slate-500">{reg.contact || '—'}</p>
                       </td>
                       <td className="px-5 py-3.5 font-mono text-xs font-semibold text-slate-700">
                         {reg.ticketCode}

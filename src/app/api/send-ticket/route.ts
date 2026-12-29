@@ -13,7 +13,8 @@ const payloadSchema = z.object({
   eventVenue: z.string().min(1),
   eventSlug: z.string().min(1),
   ticketCode: z.string().min(4).max(64),
-  studentId: z.string().max(64).optional(),
+  contact: z.string().max(40).optional(),
+  program: z.string().max(120).optional(),
 });
 
 function escapeHtml(text: string): string {
@@ -76,7 +77,8 @@ export async function POST(req: Request) {
                   <p style="margin:0 0 6px;font-size:14px;"><strong>Date:</strong> ${escapeHtml(data.eventDate)}</p>
                   <p style="margin:0 0 6px;font-size:14px;"><strong>Time:</strong> ${escapeHtml(data.eventStartTime)}</p>
                   <p style="margin:0 0 6px;font-size:14px;"><strong>Venue:</strong> ${escapeHtml(data.eventVenue)}</p>
-                  ${data.studentId ? `<p style="margin:0 0 6px;font-size:14px;"><strong>ID:</strong> ${escapeHtml(data.studentId)}</p>` : ''}
+                  ${data.contact ? `<p style="margin:0 0 6px;font-size:14px;"><strong>Contact:</strong> ${escapeHtml(data.contact)}</p>` : ''}
+                  ${data.program ? `<p style="margin:0 0 6px;font-size:14px;"><strong>Class / Program:</strong> ${escapeHtml(data.program)}</p>` : ''}
                   <p style="margin:8px 0 0;font-size:13px;color:#0f766e;"><strong>Ticket Code:</strong> <span style="font-family:monospace;font-size:15px;">${escapeHtml(data.ticketCode)}</span></p>
                 </div>
 
