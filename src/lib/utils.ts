@@ -64,6 +64,7 @@ export const COVER_THEMES = [
 ] as const;
 
 export const EVENT_CATEGORIES: EventCategory[] = [
+  'Conference',
   'Workshop',
   'Seminar',
   'General Meeting',

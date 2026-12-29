@@ -20,7 +20,7 @@ export const INITIAL_EVENTS: TranquiloEvent[] = [
     title: 'Tech Girls Conference 2027',
     description:
       'Accra Technical University — Information Systems & Technology Students Association (ISTSA) presents Tech Girls Conference 2027!\n\nSomething big is coming! Join women in tech, student innovators, industry mentors, and department executives for inspiring keynotes, hands-on tech sessions, and networking. Follow ISTSA on TikTok & Instagram @voiceofistsa.atu and on X @voiceofistsa for speaker announcements.',
-    category: 'Seminar',
+    category: 'Conference',
     date: '2027-03-12',
     startTime: '09:00',
     endTime: '15:00',

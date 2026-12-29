@@ -1,6 +1,7 @@
 export type UserRole = 'executive' | 'volunteer' | 'attendee';
 
 export type EventCategory =
+  | 'Conference'
   | 'Workshop'
   | 'Seminar'
   | 'General Meeting'
