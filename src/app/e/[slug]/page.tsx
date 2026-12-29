@@ -1,0 +1,395 @@
+'use client';
+
+import React, { useEffect, useState, Suspense } from 'react';
+import { useParams } from 'next/navigation';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  Calendar,
+  Clock,
+  MapPin,
+  Users,
+  Share2,
+  Check,
+  CheckCircle2,
+} from 'lucide-react';
+import {
+  getEventBySlug,
+  registerForEvent,
+  updateRegistrationEmailStatus,
+} from '@/lib/store';
+import { useAuth } from '@/components/AuthProvider';
+import { QRTicketCard } from '@/components/QRTicketCard';
+import type { TranquiloEvent, Registration, SendTicketResponse } from '@/types';
+import { formatEventDate, formatTime, getShareableUrl } from '@/lib/utils';
+
+function EventShareContent() {
+  const params = useParams<{ slug: string }>();
+  const slug = params?.slug;
+  const { user } = useAuth();
+
+  const [event, setEvent] = useState<TranquiloEvent | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [copied, setCopied] = useState(false);
+
+  // Registration form state
+  const [attendeeName, setAttendeeName] = useState('');
+  const [attendeeEmail, setAttendeeEmail] = useState('');
+  const [studentId, setStudentId] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [ticket, setTicket] = useState<Registration | null>(null);
+  const [emailMessage, setEmailMessage] = useState('');
+
+  useEffect(() => {
+    if (!slug) return;
+    getEventBySlug(slug)
+      .then(setEvent)
+      .catch(console.error)
+      .finally(() => setLoading(false));
+  }, [slug]);
+
+  useEffect(() => {
+    if (user) {
+      setAttendeeName((prev) => prev || user.displayName);
+      setAttendeeEmail((prev) => prev || user.email);
+    }
+  }, [user]);
+
+  const handleCopyLink = async () => {
+    if (!event) return;
+    const url = getShareableUrl(event.slug);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt('Copy this shareable link:', url);
+    }
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!event) return;
+    setError('');
+    setSubmitting(true);
+
+    try {
+      const reg = await registerForEvent({
+        event,
+        attendeeName,
+        attendeeEmail,
+        studentId,
+        userId: user?.uid ?? null,
+      });
+
+      // Dispatch confirmation email + QR ticket via Vercel API route
+      let finalEmailStatus: Registration['emailStatus'] = 'preview';
+      let msg =
+        'Your ticket is ready! Save or screenshot your QR code below for quick check-in.';
+      try {
+        const res = await fetch('/api/send-ticket', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            attendeeName: reg.attendeeName,
+            attendeeEmail: reg.attendeeEmail,
+            eventTitle: reg.eventTitle,
+            eventDate: formatEventDate(reg.eventDate),
+            eventStartTime: formatTime(reg.eventStartTime),
+            eventVenue: reg.eventVenue,
+            eventSlug: reg.eventSlug,
+            ticketCode: reg.ticketCode,
+            studentId: reg.studentId,
+          }),
+        });
+        const data = (await res.json()) as SendTicketResponse;
+        if (data.sent) {
+          finalEmailStatus = 'sent';
+          msg = data.message;
+        } else if (data.previewMode) {
+          finalEmailStatus = 'preview';
+          msg = data.message;
+        } else {
+          finalEmailStatus = 'failed';
+          msg = data.message;
+        }
+      } catch {
+        finalEmailStatus = 'preview';
+      }
+
+      await updateRegistrationEmailStatus(reg.id, finalEmailStatus);
+      setEmailMessage(msg);
+      setTicket({ ...reg, emailStatus: finalEmailStatus });
+      setEvent((prev) =>
+        prev ? { ...prev, registeredCount: prev.registeredCount + 1 } : prev
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not complete registration. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12">
+        <div className="h-96 animate-pulse rounded-3xl border border-slate-200 bg-white" />
+      </div>
+    );
+  }
+
+  if (!event) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <h1 className="text-2xl font-bold text-slate-900">Event not found</h1>
+        <p className="mt-2 text-sm text-slate-600">
+          This registration link may be incorrect or the event may have been removed.
+        </p>
+        <Link
+          href="/"
+          className="mt-6 inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>Browse all events</span>
+        </Link>
+      </div>
+    );
+  }
+
+  const isFull = event.registeredCount >= event.capacity;
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="mb-5 flex items-center justify-between gap-4">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-teal-700"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>All events</span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => void handleCopyLink()}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+        >
+          {copied ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+              <span>Link copied!</span>
+            </>
+          ) : (
+            <>
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Share link</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* Confirmation Ticket View */}
+      {ticket ? (
+        <div className="space-y-6">
+          <div className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950">
+            <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" aria-hidden="true" />
+            <div>
+              <h1 className="text-xl font-bold">You&apos;re registered for {event.title}!</h1>
+              <p className="mt-1 text-sm text-emerald-800">{emailMessage}</p>
+            </div>
+          </div>
+
+          <QRTicketCard registration={ticket} emailMessage={emailMessage} />
+
+          <div className="no-print flex flex-wrap justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setTicket(null);
+                setAttendeeName('');
+                setAttendeeEmail('');
+                setStudentId('');
+              }}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Register another attendee
+            </button>
+            <Link
+              href="/tickets"
+              className="rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
+            >
+              View my tickets
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-8 lg:grid-cols-[1.25fr_0.9fr]">
+          {/* Event Details */}
+          <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+            <div className={`bg-gradient-to-br ${event.coverColor} px-6 py-8 text-white sm:px-8`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-semibold backdrop-blur-sm">
+                  {event.category}
+                </span>
+                <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium">
+                  {event.department}
+                </span>
+              </div>
+              <h1 className="mt-4 text-3xl font-bold leading-tight">{event.title}</h1>
+              <p className="mt-2 text-sm text-white/90">Hosted by {event.organizerName}</p>
+            </div>
+
+            <div className="space-y-6 p-6 sm:p-8">
+              <div className="grid gap-4 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
+                <div className="flex items-start gap-3">
+                  <Calendar className="mt-0.5 h-5 w-5 text-teal-600" aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Date</p>
+                    <p className="text-sm font-semibold text-slate-900">
+                      {formatEventDate(event.date)}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Clock className="mt-0.5 h-5 w-5 text-teal-600" aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Time</p>
+                    <p className="text-sm font-semibold text-slate-900">
+                      {formatTime(event.startTime)} – {formatTime(event.endTime)}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <MapPin className="mt-0.5 h-5 w-5 text-teal-600" aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Venue</p>
+                    <p className="text-sm font-semibold text-slate-900">{event.venue}</p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-3">
+                  <Users className="mt-0.5 h-5 w-5 text-teal-600" aria-hidden="true" />
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">Attendance</p>
+                    <p className="text-sm font-semibold text-slate-900">
+                      {event.registeredCount} / {event.capacity} registered
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <h2 className="text-base font-bold text-slate-900">About this event</h2>
+                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-600">
+                  {event.description}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Registration Form */}
+          <div className="h-fit rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
+            <h2 className="text-xl font-bold text-slate-900">Register for this event</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              You&apos;ll receive a confirmation email with your scannable QR code ticket.
+            </p>
+
+            {error && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
+              >
+                {error}
+              </div>
+            )}
+
+            {isFull ? (
+              <div className="mt-5 rounded-2xl border border-rose-200 bg-rose-50 p-5 text-center">
+                <p className="font-semibold text-rose-900">This event has reached full capacity.</p>
+                <p className="mt-1 text-xs text-rose-700">
+                  Contact {event.organizerEmail} if you need assistance.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleRegister} className="mt-5 space-y-4">
+                <div>
+                  <label htmlFor="reg-name" className="block text-sm font-medium text-slate-700">
+                    Full name
+                  </label>
+                  <input
+                    id="reg-name"
+                    type="text"
+                    required
+                    value={attendeeName}
+                    onChange={(e) => setAttendeeName(e.target.value)}
+                    placeholder="e.g. Kwame Boateng"
+                    className="field-input mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  />
+                  <p className="field-error mt-1 text-xs text-rose-600">
+                    Please enter your full name.
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="reg-email" className="block text-sm font-medium text-slate-700">
+                    Email address
+                  </label>
+                  <input
+                    id="reg-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={attendeeEmail}
+                    onChange={(e) => setAttendeeEmail(e.target.value)}
+                    placeholder="you@student.edu"
+                    className="field-input mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  />
+                  <p className="field-error mt-1 text-xs text-rose-600">
+                    Please enter a valid email address to receive your QR ticket.
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="reg-student-id" className="block text-sm font-medium text-slate-700">
+                    Student / Staff ID <span className="text-slate-400">(optional)</span>
+                  </label>
+                  <input
+                    id="reg-student-id"
+                    type="text"
+                    value={studentId}
+                    onChange={(e) => setStudentId(e.target.value)}
+                    placeholder="e.g. CS-2027-042"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full rounded-xl bg-teal-700 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 disabled:opacity-60"
+                >
+                  {submitting ? 'Generating your QR ticket...' : 'Complete Registration'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function EventSharePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-4xl px-4 py-12">
+          <div className="h-96 animate-pulse rounded-3xl border border-slate-200 bg-white" />
+        </div>
+      }
+    >
+      <EventShareContent />
+    </Suspense>
+  );
+}

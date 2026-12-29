@@ -1,36 +1,88 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Tranquilo
 
-## Getting Started
+**Department Event Management, Shareable Registration Links, QR Code Tickets & Live Check-In.**
 
-First, run the development server:
+Built with **Next.js (App Router, TypeScript, Tailwind CSS)**, **Firebase (Auth & Firestore)**, and ready for **Vercel** hosting.
+
+---
+
+## Features
+
+- **Host Department Events**: Executives can create, edit, and delete events with dates, times, venues, capacity, categories, and color themes.
+- **Shareable Registration Links**: Every event gets a public URL (`/e/[slug]`) anyone can open to register.
+- **Confirmation Email + QR Code Ticket**: Registration generates a unique ticket code (`TRQ-XXXX-XXXX`) and QR code pass via `/api/send-ticket` (supports **Resend** or **SMTP / Gmail**). Attendees can also download or print their QR ticket directly.
+- **QR Code Check-In Scanner**: Executives and assigned **Volunteers** scan QR tickets with their device camera (or enter ticket codes manually) at `/checkin` with instant status feedback (*Checked In*, *Already Checked In*, *Wrong Event*, or *Invalid Ticket*).
+- **Volunteer Access Control**: Executives can add or remove volunteer emails per event from the Event Management page (`/dashboard/events/[id]`).
+- **Account & Ticket Hub**: Users can sign in with Email/Password or Google Sign-In to browse events and view their registered QR passes at `/tickets`.
+- **Attendance Roster & CSV Export**: Track live registration counts, turnout percentages, manual check-ins, and export attendee lists to CSV.
+- **Preview Mode Fallback**: Runs cleanly with local sample data until you add your Firebase `.env.local` keys.
+
+---
+
+## 1. Local Development
 
 ```bash
+npm install
+cp .env.example .env.local
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open `http://localhost:3000`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 2. Connect Your Firebase Project (No Billing Needed)
 
-## Learn More
+1. Go to the [Firebase Console](https://console.firebase.google.com/) and create a new project (Spark free plan — no billing required).
+2. Enable **Authentication**:
+   - Turn on **Email/Password**.
+   - Turn on **Google** sign-in (add your Vercel domain under *Authorized domains* after deploying).
+3. Enable **Cloud Firestore** (start in production mode).
+4. Deploy the included security rules and indexes:
+   ```bash
+   npx firebase-tools login
+   npx firebase-tools use --add   # select your new project
+   npx firebase-tools deploy --only firestore:rules,firestore:indexes
+   ```
+   *(Or copy the contents of `firestore.rules` directly into Firebase Console → Firestore → Rules.)*
+5. Register a **Web App** in Firebase Project Settings, copy the config values, and paste them into `.env.local` (and Vercel Environment Variables):
+   - `NEXT_PUBLIC_FIREBASE_API_KEY`
+   - `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN`
+   - `NEXT_PUBLIC_FIREBASE_PROJECT_ID`
+   - `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET`
+   - `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID`
+   - `NEXT_PUBLIC_FIREBASE_APP_ID`
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 3. Enable Confirmation Email Delivery
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Choose **one** option in `.env.local` / Vercel Environment Variables:
 
-## Deploy on Vercel
+### Option A: Resend (Recommended for Vercel)
+```env
+RESEND_API_KEY=re_xxxxxxxxx
+EMAIL_FROM=Tranquilo Events <onboarding@resend.dev>
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### Option B: SMTP (e.g. Gmail App Password)
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=your-email@gmail.com
+SMTP_PASS=your-app-password
+EMAIL_FROM=Tranquilo Events <your-email@gmail.com>
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+If neither is configured yet, registration still works smoothly — the QR ticket is shown immediately with download & print buttons.
+
+---
+
+## 4. Deploy to Vercel
+
+1. Push this repository to GitHub.
+2. Import the repository in [Vercel](https://vercel.com/new).
+3. Add all variables from `.env.example` in **Project Settings → Environment Variables** (set `NEXT_PUBLIC_APP_URL` to your `https://<your-app>.vercel.app` URL).
+4. Deploy!
+5. Add your Vercel domain to **Firebase Console → Authentication → Settings → Authorized domains** so Google Sign-In works in production.

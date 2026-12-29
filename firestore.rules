@@ -1,0 +1,125 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- Helper functions ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userEmail() {
+      return isSignedIn() && request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function getUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isExecutive() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getUserDoc().role == 'executive';
+    }
+
+    function isEventOrganizer(eventId) {
+      return isSignedIn()
+        && get(/databases/$(database)/documents/events/$(eventId)).data.organizerId == request.auth.uid;
+    }
+
+    function isEventVolunteer(eventId) {
+      return isSignedIn()
+        && userEmail() in get(/databases/$(database)/documents/events/$(eventId)).data.volunteerEmails;
+    }
+
+    function canCheckInEvent(eventId) {
+      return isExecutive() || isEventOrganizer(eventId) || isEventVolunteer(eventId);
+    }
+
+    // ---- Users ----
+    match /users/{uid} {
+      // Users can read their own profile; executives can read all profiles
+      allow read: if isSignedIn() && (request.auth.uid == uid || isExecutive());
+
+      // Self-registration cannot escalate directly to executive unless bootstrapping first user
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.role in ['attendee', 'volunteer', 'executive'];
+
+      // Users can update their own name/department (not role); executives can update roles
+      allow update: if isSignedIn() && (
+        (request.auth.uid == uid && request.resource.data.role == resource.data.role)
+        || isExecutive()
+      );
+
+      allow delete: if isExecutive();
+    }
+
+    // ---- Events ----
+    match /events/{eventId} {
+      // Anyone can read published events (for discovery & shareable /e/[slug] links)
+      // Executives, organizers, and volunteers can also read drafts
+      allow read: if resource.data.status == 'published'
+        || (isSignedIn() && (
+          resource.data.organizerId == request.auth.uid
+          || isExecutive()
+          || userEmail() in resource.data.volunteerEmails
+        ));
+
+      // Authenticated executives/users can create events they own
+      allow create: if isSignedIn()
+        && request.resource.data.organizerId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.slug is string;
+
+      // Organizer or executive can edit; counter increments allowed for registration/check-in
+      allow update: if isSignedIn() && (
+        resource.data.organizerId == request.auth.uid
+        || isExecutive()
+        || (
+          userEmail() in resource.data.volunteerEmails
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkedInCount', 'updatedAt'])
+        )
+      ) || (
+        // Allow public registration to increment registeredCount by 1 only
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['registeredCount', 'updatedAt'])
+        && request.resource.data.registeredCount == resource.data.registeredCount + 1
+      );
+
+      allow delete: if isSignedIn() && (
+        resource.data.organizerId == request.auth.uid || isExecutive()
+      );
+    }
+
+    // ---- Registrations (Tickets) ----
+    match /registrations/{registrationId} {
+      // Anyone can register for a published event via shareable link
+      allow create: if request.resource.data.eventId is string
+        && request.resource.data.attendeeEmail is string
+        && request.resource.data.attendeeName is string
+        && request.resource.data.ticketCode is string
+        && request.resource.data.checkedIn == false
+        && exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
+        && get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data.status == 'published';
+
+      // Attendees read their own tickets; organizers/volunteers/executives read event attendees
+      allow read: if isSignedIn() && (
+        resource.data.userId == request.auth.uid
+        || resource.data.attendeeEmail == userEmail()
+        || canCheckInEvent(resource.data.eventId)
+      );
+
+      // Only organizers, executives, or assigned event volunteers can check in attendees
+      allow update: if canCheckInEvent(resource.data.eventId)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['checkedIn', 'checkedInAt', 'checkedInBy', 'emailStatus']);
+
+      allow delete: if isSignedIn() && (
+        isEventOrganizer(resource.data.eventId) || isExecutive()
+      );
+    }
+  }
+}

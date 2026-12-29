@@ -1,0 +1,125 @@
+import type { EventCategory } from '@/types';
+
+export function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, 60);
+}
+
+export function generateTicketCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const block = (len: number) =>
+    Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  return `TRQ-${block(4)}-${block(4)}`;
+}
+
+export function generateId(prefix = 'id'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  }
+  return `${prefix}_${Math.random().toString(36).slice(2, 14)}`;
+}
+
+export function formatEventDate(dateStr: string): string {
+  if (!dateStr) return '';
+  const [year, month, day] = dateStr.split('-').map(Number);
+  if (!year || !month || !day) return dateStr;
+  const date = new Date(year, month - 1, day);
+  return date.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+export function formatTime(timeStr: string): string {
+  if (!timeStr) return '';
+  const [h, m] = timeStr.split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return timeStr;
+  const period = h >= 12 ? 'PM' : 'AM';
+  const hour = h % 12 || 12;
+  return `${hour}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+export function getShareableUrl(slug: string): string {
+  if (typeof window !== 'undefined') {
+    return `${window.location.origin}/e/${slug}`;
+  }
+  const base = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+  return `${base.replace(/\/$/, '')}/e/${slug}`;
+}
+
+export const COVER_THEMES = [
+  { id: 'teal', label: 'Calm Teal', value: 'from-teal-600 via-emerald-600 to-cyan-700' },
+  { id: 'indigo', label: 'Deep Indigo', value: 'from-indigo-600 via-blue-600 to-violet-700' },
+  { id: 'amber', label: 'Warm Sunset', value: 'from-amber-500 via-orange-500 to-rose-600' },
+  { id: 'slate', label: 'Modern Slate', value: 'from-slate-700 via-slate-800 to-zinc-900' },
+  { id: 'emerald', label: 'Forest Mint', value: 'from-emerald-600 via-teal-600 to-green-700' },
+  { id: 'rose', label: 'Soft Berry', value: 'from-rose-500 via-pink-600 to-fuchsia-700' },
+] as const;
+
+export const EVENT_CATEGORIES: EventCategory[] = [
+  'Workshop',
+  'Seminar',
+  'General Meeting',
+  'Social',
+  'Hackathon',
+  'Orientation',
+  'Other',
+];
+
+export function exportAttendeesCsv(
+  eventTitle: string,
+  rows: Array<{
+    attendeeName: string;
+    attendeeEmail: string;
+    studentId?: string;
+    ticketCode: string;
+    checkedIn: boolean;
+    checkedInAt: string | null;
+    checkedInBy: string | null;
+    createdAt: string;
+  }>
+) {
+  const header = [
+    'Name',
+    'Email',
+    'Student ID',
+    'Ticket Code',
+    'Checked In',
+    'Checked In At',
+    'Checked In By',
+    'Registered At',
+  ];
+  const escape = (val: string | undefined | null) => {
+    const str = String(val ?? '');
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+  const lines = [
+    header.join(','),
+    ...rows.map((r) =>
+      [
+        escape(r.attendeeName),
+        escape(r.attendeeEmail),
+        escape(r.studentId),
+        escape(r.ticketCode),
+        escape(r.checkedIn ? 'Yes' : 'No'),
+        escape(r.checkedInAt),
+        escape(r.checkedInBy),
+        escape(r.createdAt),
+      ].join(',')
+    ),
+  ];
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${slugify(eventTitle) || 'event'}-attendees.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
