@@ -62,6 +62,7 @@ export async function POST(req: Request) {
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
             <tr>
               <td style="background:linear-gradient(135deg,#0d9488,#047857);padding:28px 32px;color:#ffffff;">
+                ${appUrl ? `<div style="display:inline-block;background:#ffffff;border-radius:10px;padding:6px;margin-bottom:10px;"><img src="${escapeHtml(appUrl)}/logo-icon.png" alt="Tranquilo" width="28" height="28" style="display:block;" /></div>` : ''}
                 <p style="margin:0;font-size:13px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;">Tranquilo Event Pass</p>
                 <h1 style="margin:8px 0 0;font-size:24px;line-height:1.25;">You're registered!</h1>
               </td>

@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CalendarCheck2, ShieldCheck, QrCode, Ticket } from 'lucide-react';
+import { ShieldCheck, QrCode, Ticket } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import type { UserRole } from '@/types';
 
@@ -62,10 +62,15 @@ export default function AuthPage() {
     <div className="mx-auto max-w-md px-4 py-12 sm:px-6">
       <div className="rounded-3xl border border-slate-200 bg-white p-8 shadow-sm">
         <div className="text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-emerald-600 text-white shadow-sm">
-            <CalendarCheck2 className="h-6 w-6" aria-hidden="true" />
-          </div>
-          <h1 className="mt-4 text-2xl font-bold text-slate-900">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo-icon.png"
+            alt="Tranquilo logo"
+            width={56}
+            height={56}
+            className="mx-auto h-14 w-14 object-contain"
+          />
+          <h1 className="mt-3 text-2xl font-bold text-slate-900">
             {mode === 'signin' ? 'Welcome back to Tranquilo' : 'Create your account'}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
