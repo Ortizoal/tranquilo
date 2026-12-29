@@ -135,7 +135,13 @@ function EventShareContent() {
         finalEmailStatus = 'preview';
       }
 
-      await updateRegistrationEmailStatus(reg.id, finalEmailStatus);
+      // Updating emailStatus on the registration doc requires organizer/volunteer permissions in Firestore rules;
+      // ignore permission errors for public attendees so they always see their QR ticket immediately.
+      try {
+        await updateRegistrationEmailStatus(reg.id, finalEmailStatus);
+      } catch {
+        // Non-critical metadata update for unauthenticated attendees
+      }
       setEmailMessage(msg);
       setTicket({ ...reg, emailStatus: finalEmailStatus });
       setEvent((prev) =>
