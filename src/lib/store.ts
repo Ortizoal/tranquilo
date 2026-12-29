@@ -8,7 +8,6 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy,
   increment,
 } from 'firebase/firestore';
 import { getFirebaseDb, isFirebaseConfigured } from './firebase';
@@ -110,13 +109,11 @@ export async function getOrCreateUserProfile(
 export async function listPublishedEvents(): Promise<TranquiloEvent[]> {
   const db = getFirebaseDb();
   if (db) {
-    const q = query(
-      collection(db, 'events'),
-      where('status', '==', 'published'),
-      orderBy('date', 'asc')
-    );
+    const q = query(collection(db, 'events'), where('status', '==', 'published'));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TranquiloEvent, 'id'>) }));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<TranquiloEvent, 'id'>) }))
+      .sort((a, b) => a.date.localeCompare(b.date));
   }
   return readLocalEvents()
     .filter((e) => e.status === 'published')
@@ -160,7 +157,12 @@ export async function listManagedEvents(user: UserProfile): Promise<TranquiloEve
 export async function getEventBySlug(slug: string): Promise<TranquiloEvent | null> {
   const db = getFirebaseDb();
   if (db) {
-    const q = query(collection(db, 'events'), where('slug', '==', slug));
+    // Must filter by status == 'published' so unauthenticated attendees pass Firestore security rules
+    const q = query(
+      collection(db, 'events'),
+      where('slug', '==', slug),
+      where('status', '==', 'published')
+    );
     const snap = await getDocs(q);
     if (snap.empty) return null;
     const d = snap.docs[0];
@@ -372,13 +374,11 @@ export async function updateRegistrationEmailStatus(
 export async function listRegistrationsForEvent(eventId: string): Promise<Registration[]> {
   const db = getFirebaseDb();
   if (db) {
-    const q = query(
-      collection(db, 'registrations'),
-      where('eventId', '==', eventId),
-      orderBy('createdAt', 'desc')
-    );
+    const q = query(collection(db, 'registrations'), where('eventId', '==', eventId));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Registration, 'id'>) }));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<Registration, 'id'>) }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
   return readLocalRegistrations()
     .filter((r) => r.eventId === eventId)
@@ -389,13 +389,11 @@ export async function listMyTickets(user: UserProfile): Promise<Registration[]> 
   const email = user.email.toLowerCase();
   const db = getFirebaseDb();
   if (db) {
-    const q = query(
-      collection(db, 'registrations'),
-      where('attendeeEmail', '==', email),
-      orderBy('createdAt', 'desc')
-    );
+    const q = query(collection(db, 'registrations'), where('attendeeEmail', '==', email));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Registration, 'id'>) }));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<Registration, 'id'>) }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
   return readLocalRegistrations()
     .filter((r) => r.userId === user.uid || r.attendeeEmail.toLowerCase() === email)

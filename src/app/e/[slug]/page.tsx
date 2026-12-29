@@ -35,6 +35,7 @@ function EventShareContent() {
 
   const [event, setEvent] = useState<TranquiloEvent | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [copied, setCopied] = useState(false);
 
   // Registration form state
@@ -49,9 +50,17 @@ function EventShareContent() {
 
   useEffect(() => {
     if (!slug) return;
+    setLoadError('');
     getEventBySlug(slug)
       .then(setEvent)
-      .catch(console.error)
+      .catch((err) => {
+        console.error('Failed to load event:', err);
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load this event. Please check your connection and try again.'
+        );
+      })
       .finally(() => setLoading(false));
   }, [slug]);
 
@@ -152,9 +161,12 @@ function EventShareContent() {
   if (!event) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center">
-        <h1 className="text-2xl font-bold text-slate-900">Event not found</h1>
+        <h1 className="text-2xl font-bold text-slate-900">
+          {loadError ? 'Unable to load event' : 'Event not found'}
+        </h1>
         <p className="mt-2 text-sm text-slate-600">
-          This registration link may be incorrect or the event may have been removed.
+          {loadError ||
+            'This registration link may be incorrect or the event may have been removed.'}
         </p>
         <Link
           href="/"
