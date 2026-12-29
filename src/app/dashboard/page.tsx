@@ -112,6 +112,10 @@ export default function DashboardPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (!flyerUrl) {
+      setFlyerError('Please upload an event picture or flyer before publishing.');
+      return;
+    }
     setCreating(true);
     try {
       const volunteerEmails = volunteerEmailsInput
@@ -130,7 +134,7 @@ export default function DashboardPage() {
         department: department.trim() || 'Department',
         capacity: Math.max(1, Number(capacity) || 100),
         coverColor,
-        ...(flyerUrl ? { flyerUrl } : {}),
+        flyerUrl,
         status: 'published',
         organizerId: user.uid,
         organizerName: user.displayName,
@@ -531,7 +535,7 @@ export default function DashboardPage() {
 
           <div>
             <p className="mb-1.5 text-sm font-medium text-slate-700">
-              Event picture or flyer <span className="text-slate-400">(optional)</span>
+              Event picture or flyer <span className="text-rose-600">*</span>
             </p>
             {flyerUrl ? (
               <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-50">
@@ -553,11 +557,18 @@ export default function DashboardPage() {
             ) : (
               <label
                 htmlFor="evt-flyer"
-                className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center transition hover:border-teal-500 hover:bg-teal-50/40"
+                className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed px-4 py-6 text-center transition ${
+                  flyerError
+                    ? 'border-rose-400 bg-rose-50/60 hover:border-rose-500'
+                    : 'border-slate-300 bg-slate-50 hover:border-teal-500 hover:bg-teal-50/40'
+                }`}
               >
-                <ImagePlus className="h-6 w-6 text-teal-600" aria-hidden="true" />
+                <ImagePlus
+                  className={`h-6 w-6 ${flyerError ? 'text-rose-600' : 'text-teal-600'}`}
+                  aria-hidden="true"
+                />
                 <span className="text-xs font-semibold text-slate-800">
-                  Click to upload an event flyer or cover photo
+                  Click to upload an event flyer or cover photo (required)
                 </span>
                 <span className="text-[11px] text-slate-500">
                   PNG, JPG, or WebP · automatically resized for fast loading
@@ -566,6 +577,8 @@ export default function DashboardPage() {
                   id="evt-flyer"
                   type="file"
                   accept="image/*"
+                  aria-required="true"
+                  aria-invalid={Boolean(flyerError)}
                   onChange={(e) => void handleFlyerChange(e)}
                   className="sr-only"
                 />
@@ -580,7 +593,7 @@ export default function DashboardPage() {
 
           <div>
             <p className="mb-2 text-sm font-medium text-slate-700">
-              Card color theme <span className="text-slate-400">(fallback if no flyer)</span>
+              Card color theme <span className="text-slate-400">(used for accent / legacy events)</span>
             </p>
             <div className="flex flex-wrap gap-2">
               {COVER_THEMES.map((theme) => (
