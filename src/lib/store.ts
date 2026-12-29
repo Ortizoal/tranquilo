@@ -415,6 +415,7 @@ export async function checkInByTicketCode(params: {
   rawCode: string;
   checkedInBy: string;
   expectedEventId?: string;
+  allowedEventIds?: string[];
 }): Promise<CheckInResult> {
   // Support scanning either plain ticket code OR JSON payload embedded in QR
   let ticketCode = params.rawCode.trim().toUpperCase();
@@ -435,11 +436,34 @@ export async function checkInByTicketCode(params: {
   let registration: Registration | null = null;
 
   if (db) {
-    const q = query(collection(db, 'registrations'), where('ticketCode', '==', ticketCode));
-    const snap = await getDocs(q);
-    if (!snap.empty) {
-      const d = snap.docs[0];
-      registration = { id: d.id, ...(d.data() as Omit<Registration, 'id'>) };
+    const eventIdsToSearch = params.expectedEventId
+      ? [params.expectedEventId]
+      : params.allowedEventIds?.length
+        ? params.allowedEventIds
+        : [];
+
+    if (eventIdsToSearch.length > 0) {
+      // Querying with eventId lets Firestore verify executive/organizer/volunteer read rules
+      for (const evtId of eventIdsToSearch) {
+        const q = query(
+          collection(db, 'registrations'),
+          where('eventId', '==', evtId),
+          where('ticketCode', '==', ticketCode)
+        );
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          const d = snap.docs[0];
+          registration = { id: d.id, ...(d.data() as Omit<Registration, 'id'>) };
+          break;
+        }
+      }
+    } else {
+      const q = query(collection(db, 'registrations'), where('ticketCode', '==', ticketCode));
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const d = snap.docs[0];
+        registration = { id: d.id, ...(d.data() as Omit<Registration, 'id'>) };
+      }
     }
   } else {
     registration =

@@ -55,6 +55,7 @@ function CheckInContent() {
           rawCode,
           checkedInBy: user?.email || 'volunteer@department.edu',
           expectedEventId: selectedEventId || undefined,
+          allowedEventIds: events.map((e) => e.id),
         });
         setLastResult(result);
         setHistory((prev) => [
