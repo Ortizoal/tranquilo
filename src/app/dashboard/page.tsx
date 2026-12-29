@@ -123,7 +123,7 @@ export default function DashboardPage() {
         .map((s) => s.trim().toLowerCase())
         .filter(Boolean);
 
-      await createEvent({
+      const createdEvent = await createEvent({
         title: title.trim(),
         description: description.trim(),
         category,
@@ -141,6 +141,28 @@ export default function DashboardPage() {
         organizerEmail: user.email,
         volunteerEmails,
       });
+
+      // Send invitation emails to any volunteers added during event creation
+      if (volunteerEmails.length > 0) {
+        await Promise.allSettled(
+          volunteerEmails.map((volEmail) =>
+            fetch('/api/send-volunteer-invite', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                volunteerEmail: volEmail,
+                eventId: createdEvent.id,
+                eventTitle: createdEvent.title,
+                eventDate: formatEventDate(createdEvent.date),
+                eventStartTime: formatTime(createdEvent.startTime),
+                eventVenue: createdEvent.venue,
+                inviterName: user.displayName,
+                inviterEmail: user.email,
+              }),
+            })
+          )
+        );
+      }
 
       setTitle('');
       setDescription('');

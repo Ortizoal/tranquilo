@@ -205,13 +205,17 @@ function EventShareContent() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
       <div className="mb-5 flex items-center justify-between gap-4">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-teal-700"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>All events</span>
-        </Link>
+        {user ? (
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-teal-700"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>All events</span>
+          </Link>
+        ) : (
+          <span />
+        )}
         <button
           type="button"
           onClick={() => void handleCopyLink()}

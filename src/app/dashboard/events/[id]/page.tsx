@@ -42,6 +42,7 @@ function ManageEventContent() {
   const [search, setSearch] = useState('');
   const [newVolunteerEmail, setNewVolunteerEmail] = useState('');
   const [addingVol, setAddingVol] = useState(false);
+  const [volunteerNotice, setVolunteerNotice] = useState('');
 
   const loadData = useCallback(async () => {
     if (!eventId) return;
@@ -92,11 +93,40 @@ function ManageEventContent() {
   const handleAddVolunteer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!event || !newVolunteerEmail.trim()) return;
+    const targetEmail = newVolunteerEmail.trim().toLowerCase();
     setAddingVol(true);
+    setVolunteerNotice('');
     try {
-      const updated = await addVolunteerToEvent(event.id, newVolunteerEmail.trim());
+      const updated = await addVolunteerToEvent(event.id, targetEmail);
       if (updated) setEvent(updated);
       setNewVolunteerEmail('');
+
+      // Send volunteer access invitation email
+      try {
+        const res = await fetch('/api/send-volunteer-invite', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            volunteerEmail: targetEmail,
+            eventId: event.id,
+            eventTitle: event.title,
+            eventDate: formatEventDate(event.date),
+            eventStartTime: formatTime(event.startTime),
+            eventVenue: event.venue,
+            inviterName: user?.displayName || event.organizerName,
+            inviterEmail: user?.email || event.organizerEmail,
+          }),
+        });
+        const data = (await res.json()) as { sent?: boolean; message?: string };
+        setVolunteerNotice(
+          data.message ||
+            (data.sent
+              ? `Invitation email sent to ${targetEmail}.`
+              : `Added ${targetEmail} as volunteer.`)
+        );
+      } catch {
+        setVolunteerNotice(`Added ${targetEmail}, but could not send the invite email.`);
+      }
     } finally {
       setAddingVol(false);
     }
@@ -386,9 +416,18 @@ function ManageEventContent() {
               disabled={addingVol}
               className="shrink-0 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
             >
-              Add
+              {addingVol ? 'Adding...' : 'Add'}
             </button>
           </form>
+
+          {volunteerNotice && (
+            <p
+              role="status"
+              className="mt-3 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] font-medium text-teal-900"
+            >
+              {volunteerNotice}
+            </p>
+          )}
 
           <ul className="mt-4 space-y-2">
             {event.volunteerEmails.length === 0 ? (

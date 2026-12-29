@@ -21,12 +21,15 @@ export function Navbar() {
   const { user, signOut } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const isSharePage = pathname.startsWith('/e/');
+
   const navLinks = [
-    { href: '/', label: 'Events', icon: CalendarCheck2, show: true },
-    { href: '/tickets', label: 'My Tickets', icon: Ticket, show: true },
-    { href: '/checkin', label: 'Check-In', icon: QrCode, show: true },
-    { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, show: true },
+    { href: '/', label: 'Events', icon: CalendarCheck2, show: !isSharePage || Boolean(user) },
+    { href: '/tickets', label: 'My Tickets', icon: Ticket, show: Boolean(user) },
+    { href: '/checkin', label: 'Check-In', icon: QrCode, show: Boolean(user) },
+    { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, show: Boolean(user) },
   ];
+  const visibleLinks = navLinks.filter((l) => l.show);
 
   const handleSignOut = async () => {
     await signOut();
@@ -51,10 +54,9 @@ export function Navbar() {
         </Link>
 
         {/* Primary Navigation */}
-        <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
-          {navLinks
-            .filter((l) => l.show)
-            .map(({ href, label, icon: Icon }) => {
+        {visibleLinks.length > 0 && (
+          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+            {visibleLinks.map(({ href, label, icon: Icon }) => {
               const active = href === '/' ? pathname === '/' : pathname.startsWith(href);
               return (
                 <Link
@@ -72,7 +74,8 @@ export function Navbar() {
                 </Link>
               );
             })}
-        </nav>
+          </nav>
+        )}
 
         {/* Auth Actions */}
         <div className="hidden items-center gap-3 md:flex">
@@ -135,7 +138,7 @@ export function Navbar() {
           className="border-t border-slate-200 bg-white px-4 py-3 shadow-lg md:hidden"
         >
           <nav aria-label="Mobile" className="flex flex-col gap-1">
-            {navLinks.map(({ href, label, icon: Icon }) => {
+            {visibleLinks.map(({ href, label, icon: Icon }) => {
               const active = href === '/' ? pathname === '/' : pathname.startsWith(href);
               return (
                 <Link
