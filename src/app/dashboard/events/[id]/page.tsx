@@ -325,65 +325,126 @@ function ManageEventContent() {
               No registrations match your filter yet. Share the link above to invite attendees.
             </div>
           ) : (
-            <div className="table-wrapper">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  <tr>
-                    <th className="px-5 py-3">Attendee</th>
-                    <th className="px-5 py-3">Contact &amp; Program</th>
-                    <th className="px-5 py-3">Ticket Code</th>
-                    <th className="px-5 py-3">Status</th>
-                    <th className="px-5 py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredRegs.map((reg) => (
-                    <tr key={reg.id} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3.5">
-                        <p className="font-semibold text-slate-900">{reg.attendeeName}</p>
-                        <p className="text-xs text-slate-500">{reg.attendeeEmail}</p>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <p className="text-xs font-semibold text-teal-800">
-                          {reg.program || '—'}
+            <>
+              {/* Mobile Card View */}
+              <ul className="divide-y divide-slate-100 md:hidden">
+                {filteredRegs.map((reg) => (
+                  <li key={reg.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {reg.attendeeName}
                         </p>
-                        <p className="text-xs text-slate-500">{reg.contact || '—'}</p>
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-xs font-semibold text-slate-700">
+                        <p className="truncate text-xs text-slate-500">{reg.attendeeEmail}</p>
+                      </div>
+                      {reg.checkedIn ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          Checked in
+                        </span>
+                      ) : (
+                        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                          Pending
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                      {reg.program && (
+                        <span className="rounded-md bg-teal-50 px-2 py-0.5 font-semibold text-teal-800">
+                          {reg.program}
+                        </span>
+                      )}
+                      {reg.contact && (
+                        <span className="text-slate-600">{reg.contact}</span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-1">
+                      <span className="whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs font-semibold text-slate-800">
                         {reg.ticketCode}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        {reg.checkedIn ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            Checked in
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                            Pending
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        {reg.checkedIn ? (
-                          <span className="text-xs text-slate-400">
-                            {reg.checkedInBy ? `by ${reg.checkedInBy.split('@')[0]}` : 'Done'}
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void handleManualCheckIn(reg)}
-                            className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800"
-                          >
-                            Check in
-                          </button>
-                        )}
-                      </td>
+                      </span>
+                      {reg.checkedIn ? (
+                        <span className="truncate text-xs text-slate-400">
+                          {reg.checkedInBy ? `by ${reg.checkedInBy.split('@')[0]}` : 'Done'}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleManualCheckIn(reg)}
+                          className="shrink-0 whitespace-nowrap rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800"
+                        >
+                          Check in
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              {/* Desktop Table View */}
+              <div className="table-wrapper hidden md:block">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3">Attendee</th>
+                      <th className="px-5 py-3">Contact &amp; Program</th>
+                      <th className="whitespace-nowrap px-5 py-3">Ticket Code</th>
+                      <th className="whitespace-nowrap px-5 py-3">Status</th>
+                      <th className="whitespace-nowrap px-5 py-3 text-right">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredRegs.map((reg) => (
+                      <tr key={reg.id} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3.5">
+                          <p className="font-semibold text-slate-900">{reg.attendeeName}</p>
+                          <p className="text-xs text-slate-500">{reg.attendeeEmail}</p>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <p className="text-xs font-semibold text-teal-800">
+                            {reg.program || '—'}
+                          </p>
+                          <p className="whitespace-nowrap text-xs text-slate-500">
+                            {reg.contact || '—'}
+                          </p>
+                        </td>
+                        <td className="whitespace-nowrap px-5 py-3.5 font-mono text-xs font-semibold text-slate-700">
+                          {reg.ticketCode}
+                        </td>
+                        <td className="whitespace-nowrap px-5 py-3.5">
+                          {reg.checkedIn ? (
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Checked in
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                              Pending
+                            </span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-5 py-3.5 text-right">
+                          {reg.checkedIn ? (
+                            <span className="text-xs text-slate-400">
+                              {reg.checkedInBy ? `by ${reg.checkedInBy.split('@')[0]}` : 'Done'}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleManualCheckIn(reg)}
+                              className="whitespace-nowrap rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800"
+                            >
+                              Check in
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </section>
 
