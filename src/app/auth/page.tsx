@@ -17,7 +17,6 @@ export default function AuthPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [department, setDepartment] = useState('');
-  const [role, setRole] = useState<UserRole>('attendee');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -29,9 +28,9 @@ export default function AuthPage() {
       if (mode === 'signin') {
         await signInWithEmail(email, password);
       } else {
-        await signUpWithEmail({ email, password, displayName, role, department });
+        await signUpWithEmail({ email, password, displayName, role: 'attendee', department });
       }
-      router.push(role === 'executive' ? '/dashboard' : role === 'volunteer' ? '/checkin' : '/');
+      router.push('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.');
     } finally {
@@ -145,21 +144,10 @@ export default function AuthPage() {
                 />
               </div>
 
-              <div>
-                <label htmlFor="auth-role" className="block text-sm font-medium text-slate-700">
-                  Account role
-                </label>
-                <select
-                  id="auth-role"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as UserRole)}
-                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-                >
-                  <option value="attendee">Attendee / Student</option>
-                  <option value="volunteer">Volunteer (Check-in team)</option>
-                  <option value="executive">Department Executive (Host events)</option>
-                </select>
-              </div>
+              <p className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+                New accounts start as <strong>Attendee</strong>. If you are helping check in guests
+                or organizing events, ask a department executive to grant you access.
+              </p>
             </>
           )}
 

@@ -43,11 +43,11 @@ service cloud.firestore {
       // Users can read their own profile; executives can read all profiles
       allow read: if isSignedIn() && (request.auth.uid == uid || isExecutive());
 
-      // Self-registration cannot escalate directly to executive unless bootstrapping first user
+      // New users always start as 'attendee'; only executives can promote roles
       allow create: if isSignedIn()
         && request.auth.uid == uid
         && request.resource.data.uid == uid
-        && request.resource.data.role in ['attendee', 'volunteer', 'executive'];
+        && request.resource.data.role == 'attendee';
 
       // Users can update their own name/department (not role); executives can update roles
       allow update: if isSignedIn() && (
