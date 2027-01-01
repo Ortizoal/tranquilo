@@ -304,7 +304,8 @@ export async function registerForEvent(params: {
   userId?: string | null;
 }): Promise<Registration> {
   const normalizedEmail = params.attendeeEmail.trim().toLowerCase();
-  const id = generateId('reg');
+  const safeEmail = normalizedEmail.replace(/[^a-z0-9]/g, '_');
+  const id = `reg_${params.event.id}_${safeEmail}`;
   const ticketCode = generateTicketCode();
   const now = new Date().toISOString();
 
@@ -331,7 +332,17 @@ export async function registerForEvent(params: {
 
   const db = getFirebaseDb();
   if (db) {
-    await setDoc(doc(db, 'registrations', id), registration);
+    try {
+      await setDoc(doc(db, 'registrations', id), registration);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'permission-denied' || code === 'already-exists') {
+        throw new Error(
+          'This email address is already registered for this event. Check your inbox or My Tickets for your QR pass.'
+        );
+      }
+      throw err;
+    }
     await updateDoc(doc(db, 'events', params.event.id), {
       registeredCount: increment(1),
       updatedAt: now,
@@ -340,6 +351,14 @@ export async function registerForEvent(params: {
   }
 
   const regs = readLocalRegistrations();
+  const alreadyExists = regs.some(
+    (r) => r.eventId === params.event.id && r.attendeeEmail.toLowerCase() === normalizedEmail
+  );
+  if (alreadyExists) {
+    throw new Error(
+      'This email address is already registered for this event. Check your inbox or My Tickets for your QR pass.'
+    );
+  }
   writeLocalRegistrations([registration, ...regs]);
 
   const events = readLocalEvents();
@@ -444,19 +463,22 @@ export async function checkInByTicketCode(params: {
         : [];
 
     if (eventIdsToSearch.length > 0) {
-      // Querying with eventId lets Firestore verify executive/organizer/volunteer read rules
-      for (const evtId of eventIdsToSearch) {
-        const q = query(
-          collection(db, 'registrations'),
-          where('eventId', '==', evtId),
-          where('ticketCode', '==', ticketCode)
-        );
-        const snap = await getDocs(q);
-        if (!snap.empty) {
-          const d = snap.docs[0];
-          registration = { id: d.id, ...(d.data() as Omit<Registration, 'id'>) };
-          break;
-        }
+      // Query all allowed events in parallel so Firestore rules can verify access quickly
+      const snaps = await Promise.all(
+        eventIdsToSearch.map((evtId) =>
+          getDocs(
+            query(
+              collection(db, 'registrations'),
+              where('eventId', '==', evtId),
+              where('ticketCode', '==', ticketCode)
+            )
+          )
+        )
+      );
+      const matchSnap = snaps.find((s) => !s.empty);
+      if (matchSnap) {
+        const d = matchSnap.docs[0];
+        registration = { id: d.id, ...(d.data() as Omit<Registration, 'id'>) };
       }
     } else {
       const q = query(collection(db, 'registrations'), where('ticketCode', '==', ticketCode));
