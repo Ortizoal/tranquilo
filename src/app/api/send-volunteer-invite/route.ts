@@ -1,30 +1,38 @@
 import { NextResponse } from 'next/server';
-import { Resend } from 'resend';
-import nodemailer from 'nodemailer';
 import { z } from 'zod';
+import { escapeHtml, getAppUrl, sendEmail } from '@/lib/mailer';
+import {
+  checkDailyEmailQuota,
+  checkRateLimit,
+  fetchEventAndCallerRole,
+  getClientIp,
+  isSameOriginRequest,
+  isServerFirebaseConfigured,
+  verifyFirebaseIdToken,
+} from '@/lib/api-security';
+import { formatEventDate, formatTime } from '@/lib/utils';
 
 const payloadSchema = z.object({
-  volunteerEmail: z.string().email(),
-  eventId: z.string().min(1),
-  eventTitle: z.string().min(1).max(200),
-  eventDate: z.string().min(1),
-  eventStartTime: z.string().min(1),
-  eventVenue: z.string().min(1),
-  inviterName: z.string().min(1).max(150),
-  inviterEmail: z.string().email().optional(),
+  volunteerEmail: z.string().trim().email().max(254),
+  eventId: z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/),
+  // Optional fallback display fields (ignored when Firebase verification is active)
+  eventTitle: z.string().trim().max(200).optional(),
+  eventDate: z.string().trim().max(100).optional(),
+  eventStartTime: z.string().trim().max(100).optional(),
+  eventVenue: z.string().trim().max(200).optional(),
+  inviterName: z.string().trim().max(150).optional(),
+  inviterEmail: z.string().trim().email().optional(),
 });
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
 
 export async function POST(req: Request) {
   try {
+    if (!isSameOriginRequest(req)) {
+      return NextResponse.json(
+        { sent: false, message: 'Forbidden request origin.' },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json();
     const parsed = payloadSchema.safeParse(body);
     if (!parsed.success) {
@@ -35,8 +43,99 @@ export async function POST(req: Request) {
     }
 
     const data = parsed.data;
-    const normalizedEmail = data.volunteerEmail.trim().toLowerCase();
-    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/$/, '');
+    const normalizedEmail = data.volunteerEmail.toLowerCase();
+
+    // Refuse unauthenticated email relay in non-Firebase environments
+    if (!isServerFirebaseConfigured()) {
+      return NextResponse.json({
+        sent: false,
+        previewMode: true,
+        message:
+          'Volunteer added! Configure Firebase and email settings in Vercel/.env.local to send invite emails automatically.',
+      });
+    }
+
+    // Cryptographically verify Firebase ID token via Identity Toolkit REST API
+    const caller = await verifyFirebaseIdToken(req);
+    if (!caller) {
+      return NextResponse.json(
+        { sent: false, message: 'Authentication required to send volunteer invites.' },
+        { status: 401 }
+      );
+    }
+
+    // Rate-limit per authenticated user and per (eventId, volunteerEmail)
+    const ip = getClientIp(req);
+    const callerLimit = checkRateLimit(`invite:caller:${caller.uid}:${ip}`, 20, 10 * 60 * 1000);
+    if (!callerLimit.allowed) {
+      return NextResponse.json(
+        { sent: false, message: 'Too many invite emails sent. Please wait a few minutes.' },
+        { status: 429, headers: { 'Retry-After': String(callerLimit.retryAfterSec) } }
+      );
+    }
+
+    const pairLimit = checkRateLimit(
+      `invite:pair:${data.eventId}:${normalizedEmail}`,
+      1,
+      5 * 60 * 1000
+    );
+    if (!pairLimit.allowed) {
+      return NextResponse.json(
+        {
+          sent: false,
+          message: `An invite email was already sent to ${normalizedEmail} recently.`,
+        },
+        { status: 429, headers: { 'Retry-After': String(pairLimit.retryAfterSec) } }
+      );
+    }
+
+    const dailyLimit = checkDailyEmailQuota(400);
+    if (!dailyLimit.allowed) {
+      return NextResponse.json(
+        { sent: false, message: 'Daily email limit reached. Please try again tomorrow.' },
+        { status: 429, headers: { 'Retry-After': String(dailyLimit.retryAfterSec) } }
+      );
+    }
+
+    // Verify caller owns the event or is an executive, and volunteerEmail is assigned to it
+    const { event: verifiedEvent, role } = await fetchEventAndCallerRole({
+      eventId: data.eventId,
+      uid: caller.uid,
+      idToken: caller.idToken,
+    });
+
+    if (!verifiedEvent) {
+      return NextResponse.json(
+        { sent: false, message: 'Event not found or you do not have permission to manage it.' },
+        { status: 404 }
+      );
+    }
+
+    const isAuthorized = verifiedEvent.organizerId === caller.uid || role === 'executive';
+    if (!isAuthorized) {
+      return NextResponse.json(
+        { sent: false, message: 'Only the event host or a department executive can send invites.' },
+        { status: 403 }
+      );
+    }
+
+    if (!verifiedEvent.volunteerEmails.includes(normalizedEmail)) {
+      return NextResponse.json(
+        {
+          sent: false,
+          message: 'Add this email to the event’s volunteer list before sending an invitation.',
+        },
+        { status: 403 }
+      );
+    }
+
+    const eventTitle = verifiedEvent.title;
+    const eventDate = formatEventDate(verifiedEvent.date);
+    const eventStartTime = formatTime(verifiedEvent.startTime);
+    const eventVenue = verifiedEvent.venue;
+    const inviterName = caller.displayName || verifiedEvent.organizerName || 'An event organizer';
+
+    const appUrl = getAppUrl();
     const checkInUrl = appUrl ? `${appUrl}/checkin?eventId=${encodeURIComponent(data.eventId)}` : '';
     const authUrl = appUrl ? `${appUrl}/auth` : '';
 
@@ -56,14 +155,14 @@ export async function POST(req: Request) {
               <td style="padding:28px 32px;">
                 <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">Hi,</p>
                 <p style="margin:0 0 20px;font-size:15px;line-height:1.5;color:#334155;">
-                  <strong>${escapeHtml(data.inviterName)}</strong> has added you as a <strong>Check-In Volunteer</strong> for <strong>${escapeHtml(data.eventTitle)}</strong>. You can now scan attendee QR code tickets and check guests in during the event.
+                  <strong>${escapeHtml(inviterName)}</strong> has added you as a <strong>Check-In Volunteer</strong> for <strong>${escapeHtml(eventTitle)}</strong>. You can now scan attendee QR code tickets and check guests in during the event.
                 </p>
 
                 <div style="background:#f1f5f9;border-radius:12px;padding:16px 20px;margin-bottom:24px;">
-                  <p style="margin:0 0 6px;font-size:14px;"><strong>Event:</strong> ${escapeHtml(data.eventTitle)}</p>
-                  <p style="margin:0 0 6px;font-size:14px;"><strong>Date:</strong> ${escapeHtml(data.eventDate)}</p>
-                  <p style="margin:0 0 6px;font-size:14px;"><strong>Time:</strong> ${escapeHtml(data.eventStartTime)}</p>
-                  <p style="margin:0;font-size:14px;"><strong>Venue:</strong> ${escapeHtml(data.eventVenue)}</p>
+                  <p style="margin:0 0 6px;font-size:14px;"><strong>Event:</strong> ${escapeHtml(eventTitle)}</p>
+                  <p style="margin:0 0 6px;font-size:14px;"><strong>Date:</strong> ${escapeHtml(eventDate)}</p>
+                  <p style="margin:0 0 6px;font-size:14px;"><strong>Time:</strong> ${escapeHtml(eventStartTime)}</p>
+                  <p style="margin:0;font-size:14px;"><strong>Venue:</strong> ${escapeHtml(eventVenue)}</p>
                 </div>
 
                 <p style="margin:0 0 20px;font-size:14px;line-height:1.5;color:#334155;">
@@ -92,64 +191,33 @@ export async function POST(req: Request) {
       </html>
     `;
 
-    // Provider 1: Resend
-    if (process.env.RESEND_API_KEY) {
-      const resend = new Resend(process.env.RESEND_API_KEY);
-      const from = process.env.EMAIL_FROM || 'Tranquilo Events <onboarding@resend.dev>';
-      const { error } = await resend.emails.send({
-        from,
-        to: normalizedEmail,
-        subject: `Volunteer Check-In Access: ${data.eventTitle}`,
-        html,
-      });
+    const result = await sendEmail({
+      to: normalizedEmail,
+      subject: `Volunteer Check-In Access: ${eventTitle}`,
+      html,
+    });
 
-      if (error) {
-        console.error('Resend volunteer invite error:', error);
-        return NextResponse.json({
-          sent: false,
-          provider: 'resend',
-          message: `Volunteer added, but email failed: ${error.message}`,
-        });
-      }
-
+    if (result.previewMode) {
       return NextResponse.json({
-        sent: true,
-        provider: 'resend',
-        message: `Invitation email sent to ${normalizedEmail}.`,
+        sent: false,
+        previewMode: true,
+        message:
+          'Volunteer added! Configure email settings in Vercel/.env.local to send invite emails automatically.',
       });
     }
 
-    // Provider 2: SMTP (Gmail App Password, etc.)
-    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
-      const port = Number(process.env.SMTP_PORT || 587);
-      const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port,
-        secure: process.env.SMTP_SECURE === 'true' || port === 465,
-        auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS,
-        },
-      });
-
-      await transporter.sendMail({
-        from: process.env.EMAIL_FROM || process.env.SMTP_USER,
-        to: normalizedEmail,
-        subject: `Volunteer Check-In Access: ${data.eventTitle}`,
-        html,
-      });
-
+    if (!result.sent) {
       return NextResponse.json({
-        sent: true,
-        provider: 'smtp',
-        message: `Invitation email sent to ${normalizedEmail}.`,
+        sent: false,
+        provider: result.provider,
+        message: `Volunteer added, but email failed: ${result.errorMessage || 'Unknown error'}`,
       });
     }
 
     return NextResponse.json({
-      sent: false,
-      previewMode: true,
-      message: `Volunteer added! Configure email settings in Vercel/.env.local to send invite emails automatically.`,
+      sent: true,
+      provider: result.provider,
+      message: `Invitation email sent to ${normalizedEmail}.`,
     });
   } catch (err) {
     console.error('send-volunteer-invite error:', err);

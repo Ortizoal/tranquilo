@@ -144,11 +144,16 @@ export default function DashboardPage() {
 
       // Send invitation emails to any volunteers added during event creation
       if (volunteerEmails.length > 0) {
+        const { getFirebaseAuth } = await import('@/lib/firebase');
+        const idToken = await getFirebaseAuth()?.currentUser?.getIdToken();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (idToken) headers.Authorization = `Bearer ${idToken}`;
+
         await Promise.allSettled(
           volunteerEmails.map((volEmail) =>
             fetch('/api/send-volunteer-invite', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({
                 volunteerEmail: volEmail,
                 eventId: createdEvent.id,

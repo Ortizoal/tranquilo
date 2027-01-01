@@ -1,33 +1,41 @@
 import { NextResponse } from 'next/server';
 import QRCode from 'qrcode';
-import { Resend } from 'resend';
-import nodemailer from 'nodemailer';
 import { z } from 'zod';
+import { escapeHtml, getAppUrl, sendEmail } from '@/lib/mailer';
+import {
+  checkDailyEmailQuota,
+  checkRateLimit,
+  fetchPublishedEventBySlug,
+  getClientIp,
+  isSameOriginRequest,
+  isServerFirebaseConfigured,
+} from '@/lib/api-security';
+import { formatEventDate, formatTime } from '@/lib/utils';
 
 const payloadSchema = z.object({
-  attendeeName: z.string().min(1).max(150),
-  attendeeEmail: z.string().email(),
-  eventTitle: z.string().min(1).max(200),
-  eventDate: z.string().min(1),
-  eventStartTime: z.string().min(1),
-  eventVenue: z.string().min(1),
-  eventSlug: z.string().min(1),
-  ticketCode: z.string().min(4).max(64),
-  contact: z.string().max(40).optional(),
-  program: z.string().max(120).optional(),
+  attendeeName: z.string().trim().min(1).max(150),
+  attendeeEmail: z.string().trim().email().max(254),
+  eventTitle: z.string().trim().min(1).max(200).optional(),
+  eventDate: z.string().trim().min(1).max(100).optional(),
+  eventStartTime: z.string().trim().min(1).max(100).optional(),
+  eventVenue: z.string().trim().min(1).max(200).optional(),
+  eventSlug: z.string().trim().min(1).max(120).regex(/^[a-z0-9-]+$/i),
+  ticketCode: z.string().trim().toUpperCase().regex(/^TRQ-[A-Z0-9]{4}-[A-Z0-9]{4}$/),
+  contact: z.string().trim().max(40).optional(),
+  program: z.string().trim().max(120).optional(),
+  // Hidden honeypot field — real users leave it empty
+  website: z.string().max(200).optional(),
 });
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
 
 export async function POST(req: Request) {
   try {
+    if (!isSameOriginRequest(req)) {
+      return NextResponse.json(
+        { sent: false, message: 'Forbidden request origin.' },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json();
     const parsed = payloadSchema.safeParse(body);
     if (!parsed.success) {
@@ -38,11 +46,114 @@ export async function POST(req: Request) {
     }
 
     const data = parsed.data;
+    const normalizedEmail = data.attendeeEmail.toLowerCase();
+
+    // Silently drop automated bot submissions that fill the honeypot field
+    if (data.website && data.website.trim().length > 0) {
+      return NextResponse.json({
+        sent: false,
+        previewMode: true,
+        message: 'Ticket generated.',
+      });
+    }
+
+    // Rate-limit by IP and by (eventSlug, email) to protect email sender reputation
+    const ip = getClientIp(req);
+    const ipLimit = checkRateLimit(`ticket:ip:${ip}`, 8, 10 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        {
+          sent: false,
+          message:
+            'Too many ticket requests from this network. Your QR pass is still saved below — please try again shortly.',
+        },
+        { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSec) } }
+      );
+    }
+
+    const emailLimit = checkRateLimit(
+      `ticket:email:${data.eventSlug}:${normalizedEmail}`,
+      2,
+      60 * 60 * 1000
+    );
+    if (!emailLimit.allowed) {
+      return NextResponse.json(
+        {
+          sent: false,
+          message:
+            'A confirmation email was recently sent for this registration. Check your inbox or spam folder.',
+        },
+        { status: 429, headers: { 'Retry-After': String(emailLimit.retryAfterSec) } }
+      );
+    }
+
+    const dailyLimit = checkDailyEmailQuota(400);
+    if (!dailyLimit.allowed) {
+      return NextResponse.json(
+        {
+          sent: false,
+          message:
+            'Daily email limit reached. Please save or screenshot your QR ticket shown below.',
+        },
+        { status: 429, headers: { 'Retry-After': String(dailyLimit.retryAfterSec) } }
+      );
+    }
+
+    // Verify the event exists & is published in Firestore and pull trusted event details
+    // so attackers cannot inject spoofed titles, venues, or phishing text into emails.
+    let eventTitle = data.eventTitle || '';
+    let eventDate = data.eventDate || '';
+    let eventStartTime = data.eventStartTime || '';
+    let eventVenue = data.eventVenue || '';
+
+    if (isServerFirebaseConfigured()) {
+      let verifiedEvent;
+      try {
+        verifiedEvent = await fetchPublishedEventBySlug(data.eventSlug);
+      } catch (err) {
+        console.error('Event verification error:', err);
+        return NextResponse.json(
+          {
+            sent: false,
+            message:
+              'Could not verify the event right now to send an email. Please save your QR ticket shown below.',
+          },
+          { status: 503 }
+        );
+      }
+
+      if (!verifiedEvent) {
+        return NextResponse.json(
+          { sent: false, message: 'Event not found or not currently published.' },
+          { status: 404 }
+        );
+      }
+
+      if (verifiedEvent.organizerEmail && normalizedEmail === verifiedEvent.organizerEmail) {
+        return NextResponse.json(
+          { sent: false, message: 'Event hosts cannot receive a ticket with their own email.' },
+          { status: 403 }
+        );
+      }
+
+      if (verifiedEvent.capacity > 0 && verifiedEvent.registeredCount > verifiedEvent.capacity + 2) {
+        return NextResponse.json(
+          { sent: false, message: 'This event has reached full capacity.' },
+          { status: 409 }
+        );
+      }
+
+      eventTitle = verifiedEvent.title;
+      eventDate = formatEventDate(verifiedEvent.date);
+      eventStartTime = formatTime(verifiedEvent.startTime);
+      eventVenue = verifiedEvent.venue;
+    }
+
     const qrPayload = JSON.stringify({
       app: 'tranquilo',
       ticketCode: data.ticketCode,
       eventSlug: data.eventSlug,
-      email: data.attendeeEmail.toLowerCase(),
+      email: normalizedEmail,
     });
 
     const qrBuffer = await QRCode.toBuffer(qrPayload, {
@@ -52,8 +163,8 @@ export async function POST(req: Request) {
     });
     const qrDataUrl = `data:image/png;base64,${qrBuffer.toString('base64')}`;
 
-    const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/$/, '');
-    const eventUrl = appUrl ? `${appUrl}/e/${data.eventSlug}` : '';
+    const appUrl = getAppUrl();
+    const eventUrl = appUrl ? `${appUrl}/e/${encodeURIComponent(data.eventSlug)}` : '';
 
     const html = `
       <!doctype html>
@@ -71,13 +182,13 @@ export async function POST(req: Request) {
               <td style="padding:28px 32px;">
                 <p style="margin:0 0 16px;font-size:15px;line-height:1.5;">Hi <strong>${escapeHtml(data.attendeeName)}</strong>,</p>
                 <p style="margin:0 0 20px;font-size:15px;line-height:1.5;color:#334155;">
-                  Your seat is confirmed for <strong>${escapeHtml(data.eventTitle)}</strong>. Present the QR code below at the venue so our team can check you in.
+                  Your seat is confirmed for <strong>${escapeHtml(eventTitle)}</strong>. Present the QR code below at the venue so our team can check you in.
                 </p>
 
                 <div style="background:#f1f5f9;border-radius:12px;padding:16px 20px;margin-bottom:24px;">
-                  <p style="margin:0 0 6px;font-size:14px;"><strong>Date:</strong> ${escapeHtml(data.eventDate)}</p>
-                  <p style="margin:0 0 6px;font-size:14px;"><strong>Time:</strong> ${escapeHtml(data.eventStartTime)}</p>
-                  <p style="margin:0 0 6px;font-size:14px;"><strong>Venue:</strong> ${escapeHtml(data.eventVenue)}</p>
+                  <p style="margin:0 0 6px;font-size:14px;"><strong>Date:</strong> ${escapeHtml(eventDate)}</p>
+                  <p style="margin:0 0 6px;font-size:14px;"><strong>Time:</strong> ${escapeHtml(eventStartTime)}</p>
+                  <p style="margin:0 0 6px;font-size:14px;"><strong>Venue:</strong> ${escapeHtml(eventVenue)}</p>
                   ${data.contact ? `<p style="margin:0 0 6px;font-size:14px;"><strong>Contact:</strong> ${escapeHtml(data.contact)}</p>` : ''}
                   ${data.program ? `<p style="margin:0 0 6px;font-size:14px;"><strong>Class / Program:</strong> ${escapeHtml(data.program)}</p>` : ''}
                   <p style="margin:8px 0 0;font-size:13px;color:#0f766e;"><strong>Ticket Code:</strong> <span style="font-family:monospace;font-size:15px;">${escapeHtml(data.ticketCode)}</span></p>
@@ -101,83 +212,53 @@ export async function POST(req: Request) {
       </html>
     `;
 
-    // Provider 1: Resend (Recommended for Vercel)
-    if (process.env.RESEND_API_KEY) {
-      const resend = new Resend(process.env.RESEND_API_KEY);
-      const from = process.env.EMAIL_FROM || 'Tranquilo Events <onboarding@resend.dev>';
-      const { error } = await resend.emails.send({
-        from,
-        to: data.attendeeEmail,
-        subject: `Your Ticket: ${data.eventTitle} (${data.ticketCode})`,
-        html,
-        attachments: [
-          {
-            filename: `tranquilo-ticket-${data.ticketCode}.png`,
-            content: qrBuffer,
-            contentId: 'tranquilo-qr-ticket',
-          },
-        ],
-      });
-
-      if (error) {
-        console.error('Resend send error:', error);
-        return NextResponse.json({
-          sent: false,
-          provider: 'resend',
-          message: `Ticket generated, but email delivery failed: ${error.message}`,
-          qrDataUrl,
-        });
-      }
-
+    // Refuse unauthenticated real SMTP/Resend relay when Firebase is not configured
+    if (!isServerFirebaseConfigured()) {
       return NextResponse.json({
-        sent: true,
-        provider: 'resend',
-        message: `Confirmation email with QR ticket sent to ${data.attendeeEmail}.`,
+        sent: false,
+        previewMode: true,
+        message:
+          'Ticket generated! Configure Firebase and email settings in Vercel/.env.local to send confirmation emails automatically.',
         qrDataUrl,
       });
     }
 
-    // Provider 2: SMTP (Nodemailer)
-    if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
-      const port = Number(process.env.SMTP_PORT || 587);
-      const transporter = nodemailer.createTransport({
-        host: process.env.SMTP_HOST,
-        port,
-        secure: process.env.SMTP_SECURE === 'true' || port === 465,
-        auth: {
-          user: process.env.SMTP_USER,
-          pass: process.env.SMTP_PASS,
+    const result = await sendEmail({
+      to: normalizedEmail,
+      subject: `Your Ticket: ${eventTitle} (${data.ticketCode})`,
+      html,
+      attachments: [
+        {
+          filename: `tranquilo-ticket-${data.ticketCode}.png`,
+          content: qrBuffer,
+          contentId: 'tranquilo-qr-ticket',
         },
-      });
+      ],
+    });
 
-      await transporter.sendMail({
-        from: process.env.EMAIL_FROM || process.env.SMTP_USER,
-        to: data.attendeeEmail,
-        subject: `Your Ticket: ${data.eventTitle} (${data.ticketCode})`,
-        html,
-        attachments: [
-          {
-            filename: `tranquilo-ticket-${data.ticketCode}.png`,
-            content: qrBuffer,
-            cid: 'tranquilo-qr-ticket',
-          },
-        ],
-      });
-
+    if (result.previewMode) {
       return NextResponse.json({
-        sent: true,
-        provider: 'smtp',
-        message: `Confirmation email with QR ticket sent to ${data.attendeeEmail}.`,
+        sent: false,
+        previewMode: true,
+        message:
+          'Ticket generated! Configure RESEND_API_KEY or SMTP_* in Vercel/.env.local to send confirmation emails automatically.',
         qrDataUrl,
       });
     }
 
-    // Preview mode when no email provider env vars are configured yet
+    if (!result.sent) {
+      return NextResponse.json({
+        sent: false,
+        provider: result.provider,
+        message: `Ticket generated, but email delivery failed: ${result.errorMessage || 'Unknown error'}`,
+        qrDataUrl,
+      });
+    }
+
     return NextResponse.json({
-      sent: false,
-      previewMode: true,
-      message:
-        'Ticket generated! Configure RESEND_API_KEY or SMTP_* in Vercel/.env.local to send confirmation emails automatically.',
+      sent: true,
+      provider: result.provider,
+      message: `Confirmation email with QR ticket sent to ${normalizedEmail}.`,
       qrDataUrl,
     });
   } catch (err) {

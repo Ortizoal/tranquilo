@@ -43,6 +43,7 @@ function EventShareContent() {
   const [attendeeEmail, setAttendeeEmail] = useState('');
   const [contact, setContact] = useState('');
   const [program, setProgram] = useState('');
+  const [website, setWebsite] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [ticket, setTicket] = useState<Registration | null>(null);
@@ -133,6 +134,7 @@ function EventShareContent() {
             ticketCode: reg.ticketCode,
             contact: reg.contact,
             program: reg.program,
+            website,
           }),
         });
         const data = (await res.json()) as SendTicketResponse;
@@ -469,6 +471,23 @@ function EventShareContent() {
                   <p className="field-error mt-1 text-xs text-rose-600">
                     Please enter your class or program.
                   </p>
+                </div>
+
+                {/* Invisible honeypot field to deter automated spam bots */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -left-[9999px] h-0 w-0 overflow-hidden"
+                >
+                  <label htmlFor="reg-website">Website</label>
+                  <input
+                    id="reg-website"
+                    name="website"
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                  />
                 </div>
 
                 <button

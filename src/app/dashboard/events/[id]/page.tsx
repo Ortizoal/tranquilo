@@ -103,9 +103,14 @@ function ManageEventContent() {
 
       // Send volunteer access invitation email
       try {
+        const { getFirebaseAuth } = await import('@/lib/firebase');
+        const idToken = await getFirebaseAuth()?.currentUser?.getIdToken();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (idToken) headers.Authorization = `Bearer ${idToken}`;
+
         const res = await fetch('/api/send-volunteer-invite', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             volunteerEmail: targetEmail,
             eventId: event.id,
