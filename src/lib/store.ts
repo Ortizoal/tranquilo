@@ -10,6 +10,7 @@ import {
   where,
   increment,
   runTransaction,
+  onSnapshot,
 } from 'firebase/firestore';
 import { getFirebaseDb, isFirebaseConfigured } from './firebase';
 import {
@@ -180,6 +181,31 @@ export async function getEventById(id: string): Promise<TranquiloEvent | null> {
     return { id: snap.id, ...(snap.data() as Omit<TranquiloEvent, 'id'>) };
   }
   return readLocalEvents().find((e) => e.id === id) ?? null;
+}
+
+export function subscribeToEvent(
+  eventId: string,
+  onUpdate: (event: TranquiloEvent | null) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const db = getFirebaseDb();
+  if (db) {
+    return onSnapshot(
+      doc(db, 'events', eventId),
+      (snap) => {
+        if (!snap.exists()) {
+          onUpdate(null);
+          return;
+        }
+        onUpdate({ id: snap.id, ...(snap.data() as Omit<TranquiloEvent, 'id'>) });
+      },
+      (err) => {
+        onError?.(err);
+      }
+    );
+  }
+  onUpdate(readLocalEvents().find((e) => e.id === eventId) ?? null);
+  return () => {};
 }
 
 export type CreateEventInput = Omit<
@@ -403,6 +429,35 @@ export async function listRegistrationsForEvent(eventId: string): Promise<Regist
   return readLocalRegistrations()
     .filter((r) => r.eventId === eventId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export function subscribeToRegistrationsForEvent(
+  eventId: string,
+  onUpdate: (registrations: Registration[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const db = getFirebaseDb();
+  if (db) {
+    const q = query(collection(db, 'registrations'), where('eventId', '==', eventId));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const rows = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<Registration, 'id'>) }))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        onUpdate(rows);
+      },
+      (err) => {
+        onError?.(err);
+      }
+    );
+  }
+  onUpdate(
+    readLocalRegistrations()
+      .filter((r) => r.eventId === eventId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  );
+  return () => {};
 }
 
 export async function listMyTickets(user: UserProfile): Promise<Registration[]> {

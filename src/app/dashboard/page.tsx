@@ -309,6 +309,11 @@ export default function DashboardPage() {
                       <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200">
                         {evt.category}
                       </span>
+                      {evt.status !== 'published' && (
+                        <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold capitalize text-amber-800 ring-1 ring-inset ring-amber-200">
+                          {evt.status}
+                        </span>
+                      )}
                       <span className="text-xs text-slate-500">
                         {formatEventDate(evt.date)} · {formatTime(evt.startTime)} · {evt.venue}
                       </span>
