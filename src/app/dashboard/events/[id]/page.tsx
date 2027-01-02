@@ -447,7 +447,6 @@ function ManageEventContent() {
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_340px]">
         {/* Attendee Roster */}
         <AttendeeRoster
-          eventId={event.id}
           eventTitle={event.title}
           registrations={registrations}
           isLive={isFirebaseConfigured}

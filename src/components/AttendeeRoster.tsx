@@ -1,12 +1,10 @@
 'use client';
 
 import React, { useMemo, useState, useSyncExternalStore } from 'react';
-import Link from 'next/link';
 import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  QrCode,
   RefreshCw,
   Search,
   Wifi,
@@ -29,7 +27,6 @@ import {
 } from '@/lib/roster-filters';
 
 interface AttendeeRosterProps {
-  eventId: string;
   eventTitle: string;
   registrations: Registration[];
   isLive: boolean;
@@ -60,7 +57,6 @@ function getOnlineSnapshot() {
 }
 
 export function AttendeeRoster({
-  eventId,
   eventTitle,
   registrations,
   isLive,
@@ -286,13 +282,6 @@ export function AttendeeRoster({
               />
               <span>Refresh</span>
             </button>
-            <Link
-              href={`/checkin?eventId=${eventId}`}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-teal-800"
-            >
-              <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Scan QR</span>
-            </Link>
           </div>
         </div>
 
