@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  BLAST_TEMPLATES,
   buildBlastEmailHtml,
   sanitizeEmailHeader,
   selectBlastRecipients,
@@ -96,5 +97,30 @@ describe('buildBlastEmailHtml', () => {
       isTest: false,
     });
     expect(realHtml).not.toContain('Test preview:');
+    expect(realHtml).toContain('Block A');
+
+    const thanksTemplate = BLAST_TEMPLATES.find((t) => t.id === 'thanks');
+    expect(thanksTemplate?.includeEventDetails).toBe(false);
+
+    const thanksHtml = buildBlastEmailHtml({
+      recipientName: 'Ama',
+      eventTitle: 'Tech',
+      eventDate: 'Feb 15, 2027',
+      eventStartTime: '10:00 AM',
+      eventVenue: 'Block A',
+      senderName: 'Dept Exec',
+      message: 'Thank you for coming!',
+      eventUrl: 'https://events.example.edu/e/tech',
+      ticketsUrl: 'https://events.example.edu/tickets',
+      ticketCode: 'TRQ-9999-ZZZZ',
+      includeEventDetails: false,
+    });
+    expect(thanksHtml).toContain('Thank you for coming!');
+    expect(thanksHtml).not.toContain('Feb 15, 2027');
+    expect(thanksHtml).not.toContain('10:00 AM');
+    expect(thanksHtml).not.toContain('Block A');
+    expect(thanksHtml).not.toContain('TRQ-9999-ZZZZ');
+    expect(thanksHtml).not.toContain('My QR Ticket');
+    expect(thanksHtml).not.toContain('View Event Details');
   });
 });

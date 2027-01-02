@@ -28,6 +28,7 @@ const payloadSchema = z.object({
   audience: z.enum(['all', 'not_checked_in', 'checked_in']),
   subject: z.string().trim().min(1).max(140),
   message: z.string().trim().min(1).max(2000),
+  includeEventDetails: z.boolean().optional(),
   testOnly: z.boolean().optional(),
 });
 
@@ -198,6 +199,7 @@ export async function POST(req: Request) {
         eventUrl,
         ticketsUrl,
         ticketCode: recipient.ticketCode,
+        includeEventDetails: data.includeEventDetails !== false,
         isTest: Boolean(data.testOnly),
       });
       return sendEmail({

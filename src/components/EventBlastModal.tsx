@@ -27,6 +27,7 @@ export function EventBlastModal({
   const [audience, setAudience] = useState<BlastAudience>('all');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
+  const [includeEventDetails, setIncludeEventDetails] = useState(true);
   const [confirming, setConfirming] = useState(false);
   const [sendingMode, setSendingMode] = useState<'test' | 'blast' | null>(null);
   const [status, setStatus] = useState<{
@@ -65,6 +66,7 @@ export function EventBlastModal({
     setAudience(template.audience);
     setSubject(template.subject);
     setMessage(template.message);
+    setIncludeEventDetails(template.includeEventDetails);
     setConfirming(false);
     setStatus(null);
   };
@@ -93,6 +95,7 @@ export function EventBlastModal({
           audience,
           subject: trimmedSubject,
           message: trimmedMessage,
+          includeEventDetails,
           testOnly,
         }),
       });
@@ -284,10 +287,28 @@ export function EventBlastModal({
             placeholder="Write your announcement, room change, or reminder..."
             className="mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 disabled:opacity-60"
           />
-          <p className="mt-1 text-[11px] text-slate-500">
-            We automatically include each attendee&apos;s name, date, time, venue, ticket code, and
-            a link to their QR ticket.
-          </p>
+          <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={includeEventDetails}
+              disabled={isBusy}
+              onChange={(e) => {
+                setIncludeEventDetails(e.target.checked);
+                setConfirming(false);
+              }}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+            />
+            <span>
+              <span className="font-semibold text-slate-900">
+                Include event date, time, venue &amp; QR ticket link
+              </span>
+              <span className="mt-0.5 block text-[11px] text-slate-500">
+                {includeEventDetails
+                  ? 'Best for reminders and venue or schedule updates.'
+                  : 'Off for thank-you messages — sends just your personal note.'}
+              </span>
+            </span>
+          </label>
         </div>
 
         {/* Status feedback */}
