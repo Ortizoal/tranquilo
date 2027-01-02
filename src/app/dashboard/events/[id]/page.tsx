@@ -456,7 +456,7 @@ function ManageEventContent() {
             </p>
             <p className="mt-0.5 truncate font-mono text-xs text-teal-800">{shareUrl}</p>
           </div>
-          <ShareEventActions event={event} primaryCopy />
+          <ShareEventActions event={event} primaryCopy hideCopy />
         </div>
       </section>
 
