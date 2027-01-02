@@ -1,8 +1,9 @@
-import type { TranquiloEvent, Registration, UserProfile } from '@/types';
+import type { TranquiloEvent, Registration, UserProfile, EventVolunteer } from '@/types';
 
 export const SEED_USER_KEY = 'tranquilo_demo_user_v1';
-export const SEED_EVENTS_KEY = 'tranquilo_demo_events_v2';
-export const SEED_REGISTRATIONS_KEY = 'tranquilo_demo_registrations_v1';
+export const SEED_EVENTS_KEY = 'tranquilo_demo_events_v4';
+export const SEED_VOLUNTEERS_KEY = 'tranquilo_demo_volunteers_v1';
+export const SEED_REGISTRATIONS_KEY = 'tranquilo_demo_registrations_v2';
 
 export const DEMO_EXECUTIVE_USER: UserProfile = {
   uid: 'demo_exec_1',
@@ -29,13 +30,11 @@ export const INITIAL_EVENTS: TranquiloEvent[] = [
     capacity: 300,
     registeredCount: 42,
     checkedInCount: 0,
-    coverColor: 'from-purple-700 via-fuchsia-600 to-indigo-800',
+    coverColor: 'from-rose-500 via-pink-600 to-fuchsia-700',
     flyerUrl: '/flyers/tech-girls-conference-2027.jpg',
     status: 'published',
     organizerId: 'demo_exec_1',
     organizerName: 'The 2nd ISTSA Administration',
-    organizerEmail: 'exec@istsa-atu.edu.gh',
-    volunteerEmails: ['volunteer@department.edu'],
     createdAt: '2026-12-29T14:44:00.000Z',
     updatedAt: '2026-12-29T14:44:00.000Z',
   },
@@ -58,8 +57,6 @@ export const INITIAL_EVENTS: TranquiloEvent[] = [
     status: 'published',
     organizerId: 'demo_exec_1',
     organizerName: 'Department Executive',
-    organizerEmail: 'exec@department.edu',
-    volunteerEmails: ['volunteer@department.edu'],
     createdAt: '2026-12-20T10:00:00.000Z',
     updatedAt: '2026-12-28T15:00:00.000Z',
   },
@@ -82,8 +79,6 @@ export const INITIAL_EVENTS: TranquiloEvent[] = [
     status: 'published',
     organizerId: 'demo_exec_1',
     organizerName: 'Department Executive',
-    organizerEmail: 'exec@department.edu',
-    volunteerEmails: ['volunteer@department.edu'],
     createdAt: '2026-12-22T12:00:00.000Z',
     updatedAt: '2026-12-28T12:00:00.000Z',
   },
@@ -106,16 +101,35 @@ export const INITIAL_EVENTS: TranquiloEvent[] = [
     status: 'published',
     organizerId: 'demo_exec_1',
     organizerName: 'Department Executive',
-    organizerEmail: 'exec@department.edu',
-    volunteerEmails: [],
     createdAt: '2026-12-24T09:30:00.000Z',
     updatedAt: '2026-12-24T09:30:00.000Z',
   },
 ];
 
+export const INITIAL_VOLUNTEERS: EventVolunteer[] = [
+  {
+    eventId: 'evt_tech_girls_2027',
+    email: 'volunteer@department.edu',
+    addedBy: 'demo_exec_1',
+    createdAt: '2026-12-29T14:44:00.000Z',
+  },
+  {
+    eventId: 'evt_freshers_orient',
+    email: 'volunteer@department.edu',
+    addedBy: 'demo_exec_1',
+    createdAt: '2026-12-20T10:00:00.000Z',
+  },
+  {
+    eventId: 'evt_ai_workshop',
+    email: 'volunteer@department.edu',
+    addedBy: 'demo_exec_1',
+    createdAt: '2026-12-22T12:00:00.000Z',
+  },
+];
+
 export const INITIAL_REGISTRATIONS: Registration[] = [
   {
-    id: 'reg_seed_1',
+    id: 'reg_evt_freshers_orient:ama.mensah@student.edu',
     eventId: 'evt_freshers_orient',
     eventSlug: 'department-orientation-2027',
     eventTitle: 'Department Orientation & Welcome Mixer',
@@ -131,11 +145,12 @@ export const INITIAL_REGISTRATIONS: Registration[] = [
     checkedIn: true,
     checkedInAt: '2026-12-28T10:15:00.000Z',
     checkedInBy: 'volunteer@department.edu',
+    checkedInByUid: 'demo_vol_1',
     emailStatus: 'sent',
     createdAt: '2026-12-26T08:00:00.000Z',
   },
   {
-    id: 'reg_seed_2',
+    id: 'reg_evt_freshers_orient:kwame.boateng@student.edu',
     eventId: 'evt_freshers_orient',
     eventSlug: 'department-orientation-2027',
     eventTitle: 'Department Orientation & Welcome Mixer',
@@ -151,11 +166,12 @@ export const INITIAL_REGISTRATIONS: Registration[] = [
     checkedIn: false,
     checkedInAt: null,
     checkedInBy: null,
+    checkedInByUid: null,
     emailStatus: 'preview',
     createdAt: '2026-12-27T11:30:00.000Z',
   },
   {
-    id: 'reg_seed_3',
+    id: 'reg_evt_freshers_orient:nadia.osei@student.edu',
     eventId: 'evt_freshers_orient',
     eventSlug: 'department-orientation-2027',
     eventTitle: 'Department Orientation & Welcome Mixer',
@@ -171,11 +187,12 @@ export const INITIAL_REGISTRATIONS: Registration[] = [
     checkedIn: false,
     checkedInAt: null,
     checkedInBy: null,
+    checkedInByUid: null,
     emailStatus: 'preview',
     createdAt: '2026-12-28T14:20:00.000Z',
   },
   {
-    id: 'reg_seed_4',
+    id: 'reg_evt_ai_workshop:daniel.adjei@student.edu',
     eventId: 'evt_ai_workshop',
     eventSlug: 'hands-on-ai-agents-workshop',
     eventTitle: 'Hands-On Workshop: Building AI & Web Apps',
@@ -191,6 +208,7 @@ export const INITIAL_REGISTRATIONS: Registration[] = [
     checkedIn: false,
     checkedInAt: null,
     checkedInBy: null,
+    checkedInByUid: null,
     emailStatus: 'preview',
     createdAt: '2026-12-28T16:10:00.000Z',
   },

@@ -8,18 +8,19 @@ import {
   getClientIp,
   isSameOriginRequest,
   isServerFirebaseConfigured,
+  isVolunteerAssignedToEvent,
   verifyFirebaseIdToken,
 } from '@/lib/api-security';
 import { formatEventDate, formatTime } from '@/lib/utils';
 
 const payloadSchema = z.object({
   volunteerEmail: z.string().trim().email().max(254),
-  eventId: z.string().trim().min(1).max(120).regex(/^[a-zA-Z0-9_-]+$/),
+  eventId: z.string().trim().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
   // Optional fallback display fields (ignored when Firebase verification is active)
   eventTitle: z.string().trim().max(200).optional(),
   eventDate: z.string().trim().max(100).optional(),
   eventStartTime: z.string().trim().max(100).optional(),
-  eventVenue: z.string().trim().max(200).optional(),
+  eventVenue: z.string().trim().max(250).optional(),
   inviterName: z.string().trim().max(150).optional(),
   inviterEmail: z.string().trim().email().optional(),
 });
@@ -97,7 +98,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // Verify caller owns the event or is an executive, and volunteerEmail is assigned to it
+    // Verify caller owns the event or is an executive, and volunteerEmail is assigned in the subcollection
     const { event: verifiedEvent, role } = await fetchEventAndCallerRole({
       eventId: data.eventId,
       uid: caller.uid,
@@ -119,7 +120,12 @@ export async function POST(req: Request) {
       );
     }
 
-    if (!verifiedEvent.volunteerEmails.includes(normalizedEmail)) {
+    const isAssigned = await isVolunteerAssignedToEvent({
+      eventId: data.eventId,
+      volunteerEmail: normalizedEmail,
+      idToken: caller.idToken,
+    });
+    if (!isAssigned) {
       return NextResponse.json(
         {
           sent: false,

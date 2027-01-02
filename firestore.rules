@@ -1,125 +1,899 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {uid} (matches Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, == document ID)
+//   - email: string (required, immutable, valid lowercase email 3..254 chars, matches verified userEmail() on create)
+//   - displayName: string (required, 1..150 chars)
+//   - role: string (required, enum: 'attendee' | 'volunteer' | 'executive'; self-create locked to 'attendee', self-update immutable; executives may update only 'role' on other users)
+//   - department: string | null (optional, <= 150 chars)
+//   - createdAt: string (required, immutable, ISO 8601 timestamp <= 40 chars)
+//
+// Collection: events (public-safe; contains NO personal email addresses)
+// Document ID: {eventId} (1..128 chars, [a-zA-Z0-9_-]+)
+// Fields:
+//   - id: string (required, immutable, == document ID)
+//   - slug: string (required, immutable, 1..120 chars, ^[a-z0-9-]+$, globally locked via eventSlugs/{slug})
+//   - title: string (required, 1..200 chars)
+//   - description: string (required, <= 5000 chars)
+//   - category: string (required, enum of EventCategory)
+//   - date: string (required, YYYY-MM-DD format with month 01-12, day 01-31)
+//   - startTime: string (required, HH:mm 24-hour format)
+//   - endTime: string (required, HH:mm 24-hour format)
+//   - venue: string (required, 1..250 chars)
+//   - department: string (required, 1..150 chars)
+//   - capacity: int (required, 1..1000000; on update must be >= existing registeredCount)
+//   - registeredCount: int (required, 0..capacity; 0 on create; +1 only in atomic registration batch)
+//   - checkedInCount: int (required, 0..registeredCount; 0 on create; +1 only in atomic staff check-in transaction)
+//   - coverColor: string (required, one of the 6 exact COVER_THEMES gradients from src/lib/utils.ts)
+//   - flyerUrl: string | null (optional, <= 950000 chars; raster base64 data:image/(png|jpeg|webp);base64,, https://, or safe relative /path excluding //, /\, and SVG/SVGZ)
+//   - status: string (required, enum: 'draft' | 'published' | 'completed')
+//   - organizerId: string (required, immutable, 1..128 chars, == creator auth UID)
+//   - organizerName: string (required, 1..150 chars)
+//   - createdAt: string (required, immutable, ISO 8601 timestamp <= 40 chars)
+//   - updatedAt: string (required, ISO 8601 timestamp <= 40 chars)
+//
+// Collection: eventSlugs (global slug uniqueness lock)
+// Document ID: {slug} (1..120 chars, ^[a-z0-9-]+$)
+// Fields:
+//   - slug: string (required, == document ID)
+//   - eventId: string (required, valid eventId created in same batch)
+//   - organizerId: string (required, == creator auth UID)
+//   - createdAt: string (required, ISO 8601 timestamp <= 40 chars)
+//
+// Collection: eventPrivate (private organizer email, isolated from public event doc)
+// Document ID: {eventId}
+// Fields:
+//   - eventId: string (required, == document ID)
+//   - organizerId: string (required, == creator auth UID)
+//   - organizerEmail: string (required, valid lowercase email 3..254 chars, matches verified userEmail())
+//
+// Collection: eventState (atomic counter-coupling state)
+// Document ID: {eventId}
+// Fields:
+//   - eventId: string (required, immutable, == document ID)
+//   - lastRegId: string | null (required, null on create, valid registration ID on atomic registration update)
+//   - lastCheckedInRegId: string | null (required, null on create, valid registration ID on atomic check-in update)
+//   - updatedAt: string (required, ISO 8601 timestamp <= 40 chars)
+//
+// Subcollection: events/{eventId}/volunteers
+// Document ID: {volunteerEmail} (lowercase email)
+// Fields:
+//   - eventId: string (required, == parent eventId)
+//   - email: string (required, valid lowercase email 3..254 chars, == document ID)
+//   - addedBy: string (required, == creator auth UID)
+//   - createdAt: string (required, ISO 8601 timestamp <= 40 chars)
+//
+// Collection: registrations
+// Document ID: {registrationId} (strictly bijective deterministic: reg_{eventId}:{attendeeEmail})
+// Fields:
+//   - id: string (required, immutable, == document ID)
+//   - eventId: string (required, immutable, valid eventId referencing published event with capacity)
+//   - eventSlug: string (required, immutable, matches parent event slug)
+//   - eventTitle: string (required, immutable, matches parent event title)
+//   - eventDate: string (required, immutable, matches parent event date)
+//   - eventStartTime: string (required, immutable, matches parent event startTime)
+//   - eventVenue: string (required, immutable, matches parent event venue)
+//   - attendeeName: string (required, immutable, 1..150 chars)
+//   - attendeeEmail: string (required, immutable, valid lowercase email 3..254 chars, != eventPrivate.organizerEmail)
+//   - contact: string (required, immutable, <= 40 chars)
+//   - program: string (required, immutable, <= 120 chars)
+//   - userId: string | null (required, immutable, null or == signed-in verified creator auth UID with matching email)
+//   - ticketCode: string (required, immutable, matches ^TRQ-[A-Z0-9]{4}-[A-Z0-9]{4}$)
+//   - checkedIn: bool (required, false on create, only false -> true in atomic staff check-in transaction)
+//   - checkedInAt: string | null (required, null on create, valid ISO 8601 string on check-in, immutable afterward)
+//   - checkedInBy: string | null (required, null on create, verified staff userEmail() on check-in, immutable afterward)
+//   - checkedInByUid: string | null (required on create, null on create, request.auth.uid on check-in, immutable afterward; optional only for pre-existing legacy docs on emailStatus updates)
+//   - emailStatus: string (required, 'preview' on create, enum: 'sent' | 'preview' | 'failed'; updated only by organizer/executive)
+//   - createdAt: string (required, immutable, ISO 8601 timestamp <= 40 chars)
+//
+// Notes:
+//   - ISO 8601 / date-only regexes validate format and numeric component ranges only,
+//     not calendar validity (e.g., Feb 30 or leap years) or server-side clock skew.
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ---- Helper functions ----
+    // ---- Auth & Role Helpers ----
     function isSignedIn() {
       return request.auth != null;
     }
 
+    // Verified email only — prevents unverified email/password signups from
+    // hijacking tickets or volunteer assignments, and safely handles tokens
+    // missing email or email_verified claims.
     function userEmail() {
-      return isSignedIn() && request.auth.token.email != null
+      return isSignedIn()
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', null) is string
         ? request.auth.token.email.lower()
         : '';
     }
 
-    function getUserDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    function isExecutiveDoc(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      return exists(userPath)
+        && get(userPath).data.get('role', '') == 'executive';
     }
 
     function isExecutive() {
-      return isSignedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && getUserDoc().role == 'executive';
+      return isSignedIn() && isExecutiveDoc(request.auth.uid);
+    }
+
+    function isValidEventId(eventId) {
+      return eventId is string
+        && eventId.size() >= 1
+        && eventId.size() <= 128
+        && eventId.matches("^[a-zA-Z0-9_-]+$");
+    }
+
+    function isValidSlug(slug) {
+      return slug is string
+        && slug.size() >= 1
+        && slug.size() <= 120
+        && slug.matches("^[a-z0-9-]+$");
+    }
+
+    function isValidRegId(regId) {
+      return regId is string
+        && regId.size() >= 10
+        && regId.size() <= 400
+        && regId.matches("^reg_[a-zA-Z0-9_-]+:[^/:]+$");
     }
 
     function isEventOrganizer(eventId) {
+      let eventPath = /databases/$(database)/documents/events/$(eventId);
       return isSignedIn()
-        && get(/databases/$(database)/documents/events/$(eventId)).data.organizerId == request.auth.uid;
+        && isValidEventId(eventId)
+        && exists(eventPath)
+        && get(eventPath).data.get('organizerId', '') == request.auth.uid;
+    }
+
+    function isPublishedEventId(eventId) {
+      let eventPath = /databases/$(database)/documents/events/$(eventId);
+      return isValidEventId(eventId)
+        && exists(eventPath)
+        && get(eventPath).data.get('status', '') == 'published';
+    }
+
+    // Checks only the volunteer subcollection doc (caller verifies parent event exists)
+    function isEventVolunteerDoc(eventId) {
+      let email = userEmail();
+      return email != ''
+        && isValidEventId(eventId)
+        && exists(/databases/$(database)/documents/events/$(eventId)/volunteers/$(email));
     }
 
     function isEventVolunteer(eventId) {
-      return isSignedIn()
-        && userEmail() in get(/databases/$(database)/documents/events/$(eventId)).data.volunteerEmails;
+      return isValidEventId(eventId)
+        && exists(/databases/$(database)/documents/events/$(eventId))
+        && isEventVolunteerDoc(eventId);
     }
 
-    function canCheckInEvent(eventId) {
-      return isExecutive() || isEventOrganizer(eventId) || isEventVolunteer(eventId);
+    // ---- Generic Validation Helpers ----
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Lowercase RE2-safe email check; rejects empty labels, leading/trailing hyphens, and ':'
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 6
+        && email.size() <= 254
+        && email.matches("^[a-z0-9._%+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\\.[a-z]{2,}$");
+    }
+
+    function isValidIsoTimestamp(value) {
+      return value is string
+        && value.size() <= 40
+        && value.matches("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$");
+    }
+
+    function isValidDateOnly(value) {
+      return value is string
+        && value.matches("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
+    }
+
+    function isValidTimeOnly(value) {
+      return value is string
+        && value.matches("^([01][0-9]|2[0-3]):[0-5][0-9]$");
+    }
+
+    // Allows only raster base64 data URIs (png/jpeg/webp), https:// URLs, or safe
+    // single-slash relative paths (blocking //, /\, http://, data:image/svg*, and .svg/.svgz).
+    function isValidFlyerUrl(url) {
+      return url is string
+        && url.size() <= 950000
+        && (
+          (url.size() > 22 && url[0:22] == 'data:image/png;base64,')
+          || (url.size() > 23 && url[0:23] == 'data:image/jpeg;base64,')
+          || (url.size() > 23 && url[0:23] == 'data:image/webp;base64,')
+          || (
+            url.size() > 8
+            && url.size() <= 2048
+            && url[0:8] == 'https://'
+            && url.matches("^https://[^\\s<>\"']+$")
+            && !url.lower().matches(".*\\.svgz?([/?#].*)?$")
+          )
+          || (
+            url.size() >= 2
+            && url.size() <= 2048
+            && url[0:1] == '/'
+            && url[1:2] != '/'
+            && url[1:2] != '\\'
+            && url.matches("^/[^\\s<>\"']+$")
+            && !url.lower().matches(".*\\.svgz?([/?#].*)?$")
+          )
+        );
+    }
+
+    // ---- Domain Validators ----
+    function isValidUser(data, uid) {
+      return hasOnlyAllowedFields(data, ['uid', 'email', 'displayName', 'role', 'department', 'createdAt'])
+        && hasRequiredFields(data, ['uid', 'email', 'displayName', 'role', 'createdAt'])
+        && data.uid is string
+        && data.uid == uid
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 150
+        && data.role in ['attendee', 'volunteer', 'executive']
+        && (!('department' in data) || data.department == null || (data.department is string && data.department.size() <= 150))
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidCoverColor(color) {
+      return color is string && color in [
+        'from-teal-600 via-emerald-600 to-cyan-700',
+        'from-indigo-600 via-blue-600 to-violet-700',
+        'from-amber-500 via-orange-500 to-rose-600',
+        'from-slate-700 via-slate-800 to-zinc-900',
+        'from-emerald-600 via-teal-600 to-green-700',
+        'from-rose-500 via-pink-600 to-fuchsia-700'
+      ];
+    }
+
+    function isValidEvent(data, eventId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'slug', 'title', 'description', 'category',
+          'date', 'startTime', 'endTime', 'venue', 'department',
+          'capacity', 'registeredCount', 'checkedInCount',
+          'coverColor', 'flyerUrl', 'status',
+          'organizerId', 'organizerName', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(data, [
+          'id', 'slug', 'title', 'description', 'category',
+          'date', 'startTime', 'endTime', 'venue', 'department',
+          'capacity', 'registeredCount', 'checkedInCount',
+          'coverColor', 'status',
+          'organizerId', 'organizerName', 'createdAt', 'updatedAt'
+        ])
+        && isValidEventId(eventId)
+        && data.id is string
+        && data.id == eventId
+        && isValidSlug(data.slug)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.description is string
+        && data.description.size() <= 5000
+        && data.category in [
+          'Conference', 'Workshop', 'Seminar', 'General Meeting',
+          'Social', 'Hackathon', 'Orientation', 'Other'
+        ]
+        && isValidDateOnly(data.date)
+        && isValidTimeOnly(data.startTime)
+        && isValidTimeOnly(data.endTime)
+        && data.venue is string
+        && data.venue.size() >= 1
+        && data.venue.size() <= 250
+        && data.department is string
+        && data.department.size() >= 1
+        && data.department.size() <= 150
+        && data.capacity is int
+        && data.capacity >= 1
+        && data.capacity <= 1000000
+        && data.registeredCount is int
+        && data.registeredCount >= 0
+        && data.registeredCount <= data.capacity
+        && data.checkedInCount is int
+        && data.checkedInCount >= 0
+        && data.checkedInCount <= data.registeredCount
+        && isValidCoverColor(data.coverColor)
+        && (!('flyerUrl' in data) || data.flyerUrl == null || isValidFlyerUrl(data.flyerUrl))
+        && data.status in ['draft', 'published', 'completed']
+        && data.organizerId is string
+        && data.organizerId.size() >= 1
+        && data.organizerId.size() <= 128
+        && data.organizerName is string
+        && data.organizerName.size() >= 1
+        && data.organizerName.size() <= 150
+        && isValidIsoTimestamp(data.createdAt)
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidEventSlug(data, slug) {
+      return hasOnlyAllowedFields(data, ['slug', 'eventId', 'organizerId', 'createdAt'])
+        && hasRequiredFields(data, ['slug', 'eventId', 'organizerId', 'createdAt'])
+        && isValidSlug(slug)
+        && data.slug is string
+        && data.slug == slug
+        && isValidEventId(data.eventId)
+        && data.organizerId is string
+        && data.organizerId.size() >= 1
+        && data.organizerId.size() <= 128
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function isValidEventPrivate(data, eventId) {
+      return hasOnlyAllowedFields(data, ['eventId', 'organizerId', 'organizerEmail'])
+        && hasRequiredFields(data, ['eventId', 'organizerId', 'organizerEmail'])
+        && isValidEventId(eventId)
+        && data.eventId is string
+        && data.eventId == eventId
+        && data.organizerId is string
+        && data.organizerId.size() >= 1
+        && data.organizerId.size() <= 128
+        && isValidEmail(data.organizerEmail)
+        && data.organizerEmail == data.organizerEmail.lower();
+    }
+
+    function isValidEventState(data, eventId) {
+      return hasOnlyAllowedFields(data, ['eventId', 'lastRegId', 'lastCheckedInRegId', 'updatedAt'])
+        && hasRequiredFields(data, ['eventId', 'lastRegId', 'lastCheckedInRegId', 'updatedAt'])
+        && isValidEventId(eventId)
+        && data.eventId is string
+        && data.eventId == eventId
+        && (data.lastRegId == null || isValidRegId(data.lastRegId))
+        && (data.lastCheckedInRegId == null || isValidRegId(data.lastCheckedInRegId))
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    function isValidVolunteer(data, eventId, volunteerEmail) {
+      return hasOnlyAllowedFields(data, ['eventId', 'email', 'addedBy', 'createdAt'])
+        && hasRequiredFields(data, ['eventId', 'email', 'addedBy', 'createdAt'])
+        && isValidEventId(eventId)
+        && data.eventId is string
+        && data.eventId == eventId
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && volunteerEmail == data.email
+        && data.addedBy is string
+        && data.addedBy.size() >= 1
+        && data.addedBy.size() <= 128
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    // ---- Atomic Event Creation Coupling Helpers ----
+    function matchesSlugAfter(afterData, eventId) {
+      return afterData.get('eventId', '') == eventId
+        && afterData.get('organizerId', '') == request.auth.uid;
+    }
+
+    function hasValidSlugAfter(slug, eventId) {
+      let p = /databases/$(database)/documents/eventSlugs/$(slug);
+      return !exists(p)
+        && existsAfter(p)
+        && matchesSlugAfter(getAfter(p).data, eventId);
+    }
+
+    function matchesPrivateAfter(afterData, eventId) {
+      return afterData.get('eventId', '') == eventId
+        && afterData.get('organizerId', '') == request.auth.uid;
+    }
+
+    function hasValidPrivateAfter(eventId) {
+      let p = /databases/$(database)/documents/eventPrivate/$(eventId);
+      return !exists(p)
+        && existsAfter(p)
+        && matchesPrivateAfter(getAfter(p).data, eventId);
+    }
+
+    function hasValidStateAfter(eventId) {
+      let p = /databases/$(database)/documents/eventState/$(eventId);
+      return !exists(p)
+        && existsAfter(p)
+        && getAfter(p).data.get('eventId', '') == eventId;
+    }
+
+    // ---- Registration & Counter Coupling Helpers ----
+    function isValidRegistrationCreate(data, registrationId) {
+      return hasOnlyAllowedFields(data, [
+          'id', 'eventId', 'eventSlug', 'eventTitle', 'eventDate',
+          'eventStartTime', 'eventVenue', 'attendeeName', 'attendeeEmail',
+          'contact', 'program', 'userId', 'ticketCode',
+          'checkedIn', 'checkedInAt', 'checkedInBy', 'checkedInByUid',
+          'emailStatus', 'createdAt'
+        ])
+        && hasRequiredFields(data, [
+          'id', 'eventId', 'eventSlug', 'eventTitle', 'eventDate',
+          'eventStartTime', 'eventVenue', 'attendeeName', 'attendeeEmail',
+          'contact', 'program', 'userId', 'ticketCode',
+          'checkedIn', 'checkedInAt', 'checkedInBy', 'checkedInByUid',
+          'emailStatus', 'createdAt'
+        ])
+        && isValidEventId(data.eventId)
+        && isValidEmail(data.attendeeEmail)
+        && data.attendeeEmail == data.attendeeEmail.lower()
+        // Strictly bijective deterministic doc ID: ':' is disallowed in both eventId and email
+        && registrationId == 'reg_' + data.eventId + ':' + data.attendeeEmail
+        && data.id is string
+        && data.id == registrationId
+        && data.eventSlug is string
+        && data.eventSlug.size() >= 1
+        && data.eventSlug.size() <= 120
+        && data.eventTitle is string
+        && data.eventTitle.size() >= 1
+        && data.eventTitle.size() <= 200
+        && isValidDateOnly(data.eventDate)
+        && isValidTimeOnly(data.eventStartTime)
+        && data.eventVenue is string
+        && data.eventVenue.size() >= 1
+        && data.eventVenue.size() <= 250
+        && data.attendeeName is string
+        && data.attendeeName.size() >= 1
+        && data.attendeeName.size() <= 150
+        && data.contact is string
+        && data.contact.size() <= 40
+        && data.program is string
+        && data.program.size() <= 120
+        // userId may only be attached by a signed-in user with a matching verified email
+        && (
+          data.userId == null
+          || (
+            isSignedIn()
+            && data.userId is string
+            && data.userId == request.auth.uid
+            && userEmail() != ''
+            && data.attendeeEmail == userEmail()
+          )
+        )
+        && data.ticketCode is string
+        && data.ticketCode.matches("^TRQ-[A-Z0-9]{4}-[A-Z0-9]{4}$")
+        && data.checkedIn == false
+        && data.checkedInAt == null
+        && data.checkedInBy == null
+        && data.checkedInByUid == null
+        && data.emailStatus == 'preview'
+        && isValidIsoTimestamp(data.createdAt);
+    }
+
+    function matchesEventForRegistration(eventData, regData) {
+      return eventData.get('status', '') == 'published'
+        && eventData.get('registeredCount', -1) is int
+        && eventData.get('capacity', -1) is int
+        && eventData.registeredCount >= 0
+        && eventData.registeredCount < eventData.capacity
+        && regData.eventSlug == eventData.get('slug', '')
+        && regData.eventTitle == eventData.get('title', '')
+        && regData.eventDate == eventData.get('date', '')
+        && regData.eventStartTime == eventData.get('startTime', '')
+        && regData.eventVenue == eventData.get('venue', '');
+    }
+
+    function isDifferentFromHostEmail(privateData, attendeeEmail) {
+      let hostEmail = privateData.get('organizerEmail', '');
+      return hostEmail is string && hostEmail != '' && attendeeEmail != hostEmail.lower();
+    }
+
+    function isNotHostEmail(eventId, attendeeEmail) {
+      let privatePath = /databases/$(database)/documents/eventPrivate/$(eventId);
+      return exists(privatePath)
+        && isDifferentFromHostEmail(get(privatePath).data, attendeeEmail);
+    }
+
+    function verifyRegistrationCreateCoupling(data, registrationId, eventData) {
+      let eventPath = /databases/$(database)/documents/events/$(data.eventId);
+      let statePath = /databases/$(database)/documents/eventState/$(data.eventId);
+      return matchesEventForRegistration(eventData, data)
+        && isNotHostEmail(data.eventId, data.attendeeEmail)
+        && existsAfter(eventPath)
+        && getAfter(eventPath).data.get('registeredCount', -1) == eventData.registeredCount + 1
+        && existsAfter(statePath)
+        && getAfter(statePath).data.get('lastRegId', null) == registrationId;
+    }
+
+    function canRegisterForEvent(data, registrationId) {
+      let eventPath = /databases/$(database)/documents/events/$(data.eventId);
+      return exists(eventPath)
+        && verifyRegistrationCreateCoupling(data, registrationId, get(eventPath).data);
+    }
+
+    function isNewRegForEvent(regId, eventId) {
+      let regPath = /databases/$(database)/documents/registrations/$(regId);
+      return isValidRegId(regId)
+        && !exists(regPath)
+        && existsAfter(regPath)
+        && getAfter(regPath).data.get('eventId', '') == eventId;
+    }
+
+    function isUncheckedRegForEvent(regData, eventId) {
+      return regData.get('eventId', '') == eventId
+        && regData.get('checkedIn', null) == false;
+    }
+
+    function isTransitioningCheckInForEvent(regId, eventId) {
+      let regPath = /databases/$(database)/documents/registrations/$(regId);
+      return isValidRegId(regId)
+        && exists(regPath)
+        && isUncheckedRegForEvent(get(regPath).data, eventId)
+        && existsAfter(regPath)
+        && getAfter(regPath).data.get('checkedIn', null) == true;
+    }
+
+    function verifyEventStateRegUpdate(eventId, regId, eventData) {
+      let eventPath = /databases/$(database)/documents/events/$(eventId);
+      let prevCount = eventData.get('registeredCount', -1);
+      return eventData.get('status', '') == 'published'
+        && prevCount is int
+        && prevCount >= 0
+        && eventData.get('capacity', -1) is int
+        && prevCount < eventData.capacity
+        && isNewRegForEvent(regId, eventId)
+        && existsAfter(eventPath)
+        && getAfter(eventPath).data.get('registeredCount', -1) == prevCount + 1;
+    }
+
+    function verifyEventStateCheckInUpdate(eventId, regId, eventData) {
+      let eventPath = /databases/$(database)/documents/events/$(eventId);
+      let prevCount = eventData.get('checkedInCount', -1);
+      let isAuthorized = eventData.get('organizerId', '') == request.auth.uid
+        || isEventVolunteerDoc(eventId)
+        || isExecutiveDoc(request.auth.uid);
+      return isAuthorized
+        && eventData.get('status', '') in ['published', 'completed']
+        && prevCount is int
+        && prevCount >= 0
+        && eventData.get('registeredCount', -1) is int
+        && prevCount < eventData.registeredCount
+        && isTransitioningCheckInForEvent(regId, eventId)
+        && existsAfter(eventPath)
+        && getAfter(eventPath).data.get('checkedInCount', -1) == prevCount + 1;
+    }
+
+    function verifyRegCheckInWithEvent(eventId, registrationId, eventData) {
+      let eventPath = /databases/$(database)/documents/events/$(eventId);
+      let statePath = /databases/$(database)/documents/eventState/$(eventId);
+      let prevCount = eventData.get('checkedInCount', -1);
+      let isAuthorized = eventData.get('organizerId', '') == request.auth.uid
+        || isEventVolunteerDoc(eventId)
+        || isExecutiveDoc(request.auth.uid);
+      return isAuthorized
+        && eventData.get('status', '') in ['published', 'completed']
+        && prevCount is int
+        && prevCount >= 0
+        && eventData.get('registeredCount', -1) is int
+        && prevCount < eventData.registeredCount
+        && existsAfter(eventPath)
+        && getAfter(eventPath).data.get('checkedInCount', -1) == prevCount + 1
+        && existsAfter(statePath)
+        && getAfter(statePath).data.get('lastCheckedInRegId', null) == registrationId;
+    }
+
+    function isRegCheckInAuthorizedAndCoupled(eventId, registrationId) {
+      let eventPath = /databases/$(database)/documents/events/$(eventId);
+      return isValidEventId(eventId)
+        && exists(eventPath)
+        && verifyRegCheckInWithEvent(eventId, registrationId, get(eventPath).data);
     }
 
     // ---- Users ----
     match /users/{uid} {
       // Users can read their own profile; executives can read all profiles
-      allow read: if isSignedIn() && (request.auth.uid == uid || isExecutive());
+      allow read: if isSignedIn() && (request.auth.uid == uid || isExecutiveDoc(request.auth.uid));
 
-      // New users always start as 'attendee'; only executives can promote roles
+      // Self-create only, locked to 'attendee' and verified email (AuthProvider defers
+      // creating /users/{uid} until emailVerified == true).
       allow create: if isSignedIn()
         && request.auth.uid == uid
-        && request.resource.data.uid == uid
-        && request.resource.data.role == 'attendee';
+        && userEmail() != ''
+        && isValidUser(request.resource.data, uid)
+        && request.resource.data.role == 'attendee'
+        && request.resource.data.email == userEmail();
 
-      // Users can update their own name/department (not role); executives can update roles
-      allow update: if isSignedIn() && (
-        (request.auth.uid == uid && request.resource.data.role == resource.data.role)
-        || isExecutive()
-      );
+      // Self-update may only edit displayName/department (uid, email, createdAt, role immutable);
+      // executives may only change 'role' on other users (no overwriting PII or self-demotion).
+      allow update: if isSignedIn()
+        && isValidUser(request.resource.data, uid)
+        && (
+          (
+            request.auth.uid == uid
+            && areImmutableFieldsUnchanged(['uid', 'email', 'createdAt', 'role'])
+          ) || (
+            isExecutiveDoc(request.auth.uid)
+            && uid != request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+          )
+        );
 
-      allow delete: if isExecutive();
+      allow delete: if isExecutive() && uid != request.auth.uid;
     }
 
-    // ---- Events ----
+    // ---- Events (Public-safe metadata only) ----
     match /events/{eventId} {
-      // Anyone can read published events (for discovery & shareable /e/[slug] links)
-      // Executives, organizers, and volunteers can also read drafts
+      // Published events are readable for discovery and /e/[slug] links.
+      // Drafts/completed events are readable only by organizer, verified volunteers, or executives.
+      // Direct resource.data.status / organizerId accesses preserve Firestore query-planner
+      // compatibility with where('status', '==', 'published') and where('organizerId', '==', uid);
+      // missing fields fail closed on those branches.
       allow read: if resource.data.status == 'published'
         || (isSignedIn() && (
           resource.data.organizerId == request.auth.uid
-          || isExecutive()
-          || userEmail() in resource.data.volunteerEmails
+          || isEventVolunteerDoc(eventId)
+          || isExecutiveDoc(request.auth.uid)
         ));
 
-      // Authenticated executives/users can create events they own
+      // Verified creators must initialize zeroed counters and atomically create
+      // eventSlugs/{slug}, eventPrivate/{eventId}, and eventState/{eventId}.
       allow create: if isSignedIn()
+        && userEmail() != ''
         && request.resource.data.organizerId == request.auth.uid
-        && request.resource.data.title is string
-        && request.resource.data.slug is string;
+        && isValidEvent(request.resource.data, eventId)
+        && request.resource.data.registeredCount == 0
+        && request.resource.data.checkedInCount == 0
+        && hasValidSlugAfter(request.resource.data.slug, eventId)
+        && hasValidPrivateAfter(eventId)
+        && hasValidStateAfter(eventId);
 
-      // Organizer or executive can edit; counter increments allowed for registration/check-in
-      allow update: if isSignedIn() && (
-        resource.data.organizerId == request.auth.uid
-        || isExecutive()
-        || (
-          userEmail() in resource.data.volunteerEmails
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkedInCount', 'updatedAt'])
+      // 3 strict, non-overlapping update branches:
+      allow update: if (
+        // Branch 1: Organizer/executive metadata edit (slug & counters immutable; capacity >= registeredCount)
+        isSignedIn()
+        && (resource.data.get('organizerId', '') == request.auth.uid || isExecutiveDoc(request.auth.uid))
+        && isValidEvent(request.resource.data, eventId)
+        && areImmutableFieldsUnchanged(['id', 'slug', 'organizerId', 'createdAt', 'registeredCount', 'checkedInCount'])
+        && request.resource.data.capacity >= resource.data.registeredCount
+      ) || (
+        // Branch 2: Atomic staff check-in counter increment coupled via eventState.lastCheckedInRegId
+        isSignedIn()
+        && (
+          resource.data.get('organizerId', '') == request.auth.uid
+          || isEventVolunteerDoc(eventId)
+          || isExecutiveDoc(request.auth.uid)
+        )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkedInCount', 'updatedAt'])
+        && resource.data.get('status', '') in ['published', 'completed']
+        && resource.data.get('checkedInCount', -1) is int
+        && resource.data.get('registeredCount', -1) is int
+        && resource.data.checkedInCount >= 0
+        && resource.data.checkedInCount < resource.data.registeredCount
+        && request.resource.data.checkedInCount is int
+        && request.resource.data.checkedInCount == resource.data.checkedInCount + 1
+        && isValidIsoTimestamp(request.resource.data.updatedAt)
+        && existsAfter(/databases/$(database)/documents/eventState/$(eventId))
+        && isTransitioningCheckInForEvent(
+          getAfter(/databases/$(database)/documents/eventState/$(eventId)).data.get('lastCheckedInRegId', null),
+          eventId
         )
       ) || (
-        // Allow public registration to increment registeredCount by 1 only
+        // Branch 3: Atomic public registration counter increment coupled via eventState.lastRegId
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['registeredCount', 'updatedAt'])
+        && resource.data.get('status', '') == 'published'
+        && resource.data.get('registeredCount', -1) is int
+        && resource.data.get('capacity', -1) is int
+        && resource.data.registeredCount >= 0
+        && resource.data.registeredCount < resource.data.capacity
+        && request.resource.data.registeredCount is int
         && request.resource.data.registeredCount == resource.data.registeredCount + 1
+        && isValidIsoTimestamp(request.resource.data.updatedAt)
+        && existsAfter(/databases/$(database)/documents/eventState/$(eventId))
+        && isNewRegForEvent(
+          getAfter(/databases/$(database)/documents/eventState/$(eventId)).data.get('lastRegId', null),
+          eventId
+        )
       );
 
       allow delete: if isSignedIn() && (
-        resource.data.organizerId == request.auth.uid || isExecutive()
+        resource.data.get('organizerId', '') == request.auth.uid || isExecutiveDoc(request.auth.uid)
       );
+
+      // ---- Protected Volunteers Subcollection ----
+      match /volunteers/{volunteerEmail} {
+        allow read: if isSignedIn() && (
+          (userEmail() != '' && volunteerEmail == userEmail())
+          || isEventOrganizer(eventId)
+          || isExecutiveDoc(request.auth.uid)
+        );
+
+        allow create: if isSignedIn()
+          && (
+            isEventOrganizer(eventId)
+            || (isExecutiveDoc(request.auth.uid) && isValidEventId(eventId) && exists(/databases/$(database)/documents/events/$(eventId)))
+          )
+          && isValidVolunteer(request.resource.data, eventId, volunteerEmail)
+          && request.resource.data.addedBy == request.auth.uid;
+
+        allow update: if false;
+
+        // Intentionally omits !existsAfter(events/{eventId}) so chunked deleteEvent batches
+        // can remove > 400 child documents while events/{eventId} still exists for auth.
+        allow delete: if isSignedIn() && (
+          isEventOrganizer(eventId) || isExecutiveDoc(request.auth.uid)
+        );
+      }
+    }
+
+    // Supports collectionGroup('volunteers') lookup in listManagedEvents.
+    // Direct resource.data.email matches where('email', '==', email) in Firestore query planning.
+    match /{path=**}/volunteers/{volunteerEmail} {
+      allow read: if isSignedIn() && (
+        (userEmail() != '' && resource.data.email == userEmail())
+        || isExecutiveDoc(request.auth.uid)
+        || isEventOrganizer(resource.data.get('eventId', ''))
+      );
+    }
+
+    // ---- Global Slug Uniqueness ----
+    match /eventSlugs/{slug} {
+      allow get: if isSignedIn() && (
+        resource.data.get('organizerId', '') == request.auth.uid
+        || isExecutiveDoc(request.auth.uid)
+        || isPublishedEventId(resource.data.get('eventId', ''))
+      );
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && userEmail() != ''
+        && isValidEventSlug(request.resource.data, slug)
+        && request.resource.data.organizerId == request.auth.uid
+        && !exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
+        && existsAfter(/databases/$(database)/documents/events/$(request.resource.data.eventId))
+        && getAfter(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data.get('slug', '') == slug
+        && getAfter(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data.get('organizerId', '') == request.auth.uid;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+        && (resource.data.get('organizerId', '') == request.auth.uid || isExecutiveDoc(request.auth.uid))
+        && isValidEventId(resource.data.get('eventId', ''))
+        && !existsAfter(/databases/$(database)/documents/events/$(resource.data.eventId));
+    }
+
+    // ---- Private Event Metadata (organizerEmail) ----
+    match /eventPrivate/{eventId} {
+      allow read: if isSignedIn() && (
+        resource.data.get('organizerId', '') == request.auth.uid || isExecutiveDoc(request.auth.uid)
+      );
+
+      allow create: if isSignedIn()
+        && userEmail() != ''
+        && isValidEventPrivate(request.resource.data, eventId)
+        && request.resource.data.organizerId == request.auth.uid
+        && request.resource.data.organizerEmail == userEmail()
+        && !exists(/databases/$(database)/documents/events/$(eventId))
+        && existsAfter(/databases/$(database)/documents/events/$(eventId))
+        && getAfter(/databases/$(database)/documents/events/$(eventId)).data.get('organizerId', '') == request.auth.uid;
+
+      allow update: if false;
+
+      allow delete: if isSignedIn()
+        && (resource.data.get('organizerId', '') == request.auth.uid || isExecutiveDoc(request.auth.uid))
+        && isValidEventId(eventId)
+        && !existsAfter(/databases/$(database)/documents/events/$(eventId));
+    }
+
+    // ---- Atomic Counter-Coupling State ----
+    match /eventState/{eventId} {
+      allow read: if isSignedIn() && (
+        isEventOrganizer(eventId) || isExecutiveDoc(request.auth.uid)
+      );
+
+      allow create: if isSignedIn()
+        && userEmail() != ''
+        && isValidEventState(request.resource.data, eventId)
+        && request.resource.data.lastRegId == null
+        && request.resource.data.lastCheckedInRegId == null
+        && !exists(/databases/$(database)/documents/events/$(eventId))
+        && existsAfter(/databases/$(database)/documents/events/$(eventId))
+        && getAfter(/databases/$(database)/documents/events/$(eventId)).data.get('organizerId', '') == request.auth.uid;
+
+      allow update: if isValidEventState(request.resource.data, eventId)
+        && exists(/databases/$(database)/documents/events/$(eventId))
+        && (
+          (
+            // Registration coupling branch
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastRegId', 'updatedAt'])
+            && request.resource.data.lastRegId is string
+            && verifyEventStateRegUpdate(
+              eventId,
+              request.resource.data.lastRegId,
+              get(/databases/$(database)/documents/events/$(eventId)).data
+            )
+          ) || (
+            // Check-in coupling branch
+            isSignedIn()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastCheckedInRegId', 'updatedAt'])
+            && request.resource.data.lastCheckedInRegId is string
+            && verifyEventStateCheckInUpdate(
+              eventId,
+              request.resource.data.lastCheckedInRegId,
+              get(/databases/$(database)/documents/events/$(eventId)).data
+            )
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && (isEventOrganizer(eventId) || isExecutiveDoc(request.auth.uid))
+        && isValidEventId(eventId)
+        && !existsAfter(/databases/$(database)/documents/events/$(eventId));
     }
 
     // ---- Registrations (Tickets) ----
     match /registrations/{registrationId} {
-      // Anyone can register for a published event via shareable link
-      allow create: if request.resource.data.eventId is string
-        && request.resource.data.attendeeEmail is string
-        && request.resource.data.attendeeName is string
-        && request.resource.data.ticketCode is string
-        && request.resource.data.checkedIn == false
-        && exists(/databases/$(database)/documents/events/$(request.resource.data.eventId))
-        && get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data.status == 'published';
+      // Public registration allowed for published events with capacity (blocks host self-registration)
+      // and must be atomically coupled with events.registeredCount +1 and eventState.lastRegId.
+      allow create: if isValidRegistrationCreate(request.resource.data, registrationId)
+        && canRegisterForEvent(request.resource.data, registrationId);
 
-      // Attendees read their own tickets; organizers/volunteers/executives read event attendees
+      // Attendees read their own tickets (verified email or verified-bound userId);
+      // executives, organizers, and verified event volunteers read event attendees.
+      // Direct resource.data.<field> accesses preserve Firestore query-planner compatibility
+      // with where('attendeeEmail', '==', ...), where('userId', '==', ...), and
+      // where('eventId', '==', ...); missing fields fail closed on that branch.
       allow read: if isSignedIn() && (
-        resource.data.userId == request.auth.uid
-        || resource.data.attendeeEmail == userEmail()
-        || canCheckInEvent(resource.data.eventId)
+        (userEmail() != '' && resource.data.attendeeEmail == userEmail())
+        || resource.data.userId == request.auth.uid
+        || isExecutiveDoc(request.auth.uid)
+        || isEventOrganizer(resource.data.eventId)
+        || isEventVolunteer(resource.data.eventId)
       );
 
-      // Only organizers, executives, or assigned event volunteers can check in attendees
-      allow update: if canCheckInEvent(resource.data.eventId)
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['checkedIn', 'checkedInAt', 'checkedInBy', 'emailStatus']);
+      // 2 explicit update branches:
+      allow update: if hasOnlyAllowedFields(request.resource.data, [
+          'id', 'eventId', 'eventSlug', 'eventTitle', 'eventDate',
+          'eventStartTime', 'eventVenue', 'attendeeName', 'attendeeEmail',
+          'contact', 'program', 'userId', 'ticketCode',
+          'checkedIn', 'checkedInAt', 'checkedInBy', 'checkedInByUid',
+          'emailStatus', 'createdAt'
+        ]) && (
+        (
+          // Branch 1: Verified staff check-in (false -> true only, attributed, atomically coupled)
+          isSignedIn()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['checkedIn', 'checkedInAt', 'checkedInBy', 'checkedInByUid'])
+          && resource.data.get('checkedIn', null) == false
+          && request.resource.data.checkedIn == true
+          && isValidIsoTimestamp(request.resource.data.checkedInAt)
+          && userEmail() != ''
+          && request.resource.data.checkedInBy == userEmail()
+          && request.resource.data.checkedInByUid == request.auth.uid
+          && isRegCheckInAuthorizedAndCoupled(resource.data.get('eventId', ''), registrationId)
+        ) || (
+          // Branch 2: Organizer/executive-only email delivery status update
+          isSignedIn()
+          && (isEventOrganizer(resource.data.get('eventId', '')) || isExecutiveDoc(request.auth.uid))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['emailStatus'])
+          && request.resource.data.emailStatus in ['sent', 'preview', 'failed']
+        )
+      );
 
+      // Intentionally omits !existsAfter(events/{eventId}) because deleteEvent removes
+      // registrations in chunks of 400 while events/{eventId} still exists for auth, then
+      // deletes events/{eventId} and its companion docs together in a final atomic batch.
       allow delete: if isSignedIn() && (
-        isEventOrganizer(resource.data.eventId) || isExecutive()
+        isEventOrganizer(resource.data.get('eventId', '')) || isExecutiveDoc(request.auth.uid)
       );
+    }
+
+    // ---- Default Deny ----
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

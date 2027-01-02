@@ -21,14 +21,16 @@ import {
   checkInByTicketCode,
   getEventById,
   listRegistrationsForEvent,
+  listVolunteersForEvent,
   removeVolunteerFromEvent,
   subscribeToEvent,
   subscribeToRegistrationsForEvent,
+  subscribeToVolunteersForEvent,
 } from '@/lib/store';
 import { isFirebaseConfigured } from '@/lib/firebase';
 import { useAuth } from '@/components/AuthProvider';
 import { EditEventModal } from '@/components/EditEventModal';
-import type { Registration, TranquiloEvent } from '@/types';
+import type { EventVolunteer, Registration, TranquiloEvent } from '@/types';
 import {
   exportAttendeesCsv,
   formatEventDate,
@@ -43,6 +45,7 @@ function ManageEventContent() {
 
   const [event, setEvent] = useState<TranquiloEvent | null>(null);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
+  const [volunteers, setVolunteers] = useState<EventVolunteer[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -54,7 +57,7 @@ function ManageEventContent() {
   const [refreshing, setRefreshing] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
 
-  // Real-time Firestore listeners (only attach registrations listener once auth is settled)
+  // Real-time Firestore listeners (only attach registrations/volunteers listeners once auth is settled)
   useEffect(() => {
     if (!eventId || authLoading) return;
 
@@ -100,9 +103,16 @@ function ManageEventContent() {
       }
     );
 
+    const unsubVols = subscribeToVolunteersForEvent(
+      eventId,
+      (vols) => setVolunteers(vols),
+      (err) => console.warn('Volunteers listener notice:', err)
+    );
+
     return () => {
       unsubEvent();
       unsubRegs();
+      unsubVols();
     };
   }, [eventId, authLoading, user]);
 
@@ -110,13 +120,21 @@ function ManageEventContent() {
     if (!eventId) return;
     setRefreshing(true);
     try {
-      const [evt, regs] = await Promise.all([
+      const [evtRes, regsRes, volsRes] = await Promise.allSettled([
         getEventById(eventId),
         listRegistrationsForEvent(eventId),
+        listVolunteersForEvent(eventId),
       ]);
-      setEvent(evt);
-      setRegistrations(regs);
-      setLoadError('');
+      if (evtRes.status === 'fulfilled') setEvent(evtRes.value);
+      if (regsRes.status === 'fulfilled') setRegistrations(regsRes.value);
+      if (volsRes.status === 'fulfilled') setVolunteers(volsRes.value);
+      if (evtRes.status === 'rejected') {
+        console.error('Refresh event error:', evtRes.reason);
+      } else if (regsRes.status === 'rejected') {
+        console.error('Refresh registrations error:', regsRes.reason);
+      } else {
+        setLoadError('');
+      }
     } catch (err) {
       console.error('Refresh error:', err);
     } finally {
@@ -167,8 +185,14 @@ function ManageEventContent() {
     setAddingVol(true);
     setVolunteerNotice('');
     try {
-      const updated = await addVolunteerToEvent(event.id, targetEmail);
-      if (updated) setEvent(updated);
+      const added = await addVolunteerToEvent(event.id, targetEmail, user?.uid);
+      if (added && !isFirebaseConfigured) {
+        setVolunteers((prev) =>
+          prev.some((v) => v.email === added.email)
+            ? prev
+            : [...prev, added].sort((a, b) => a.email.localeCompare(b.email))
+        );
+      }
       setNewVolunteerEmail('');
 
       // Send volunteer access invitation email
@@ -189,7 +213,7 @@ function ManageEventContent() {
             eventStartTime: formatTime(event.startTime),
             eventVenue: event.venue,
             inviterName: user?.displayName || event.organizerName,
-            inviterEmail: user?.email || event.organizerEmail,
+            inviterEmail: user?.email,
           }),
         });
         const data = (await res.json()) as { sent?: boolean; message?: string };
@@ -202,6 +226,10 @@ function ManageEventContent() {
       } catch {
         setVolunteerNotice(`Added ${targetEmail}, but could not send the invite email.`);
       }
+    } catch (err) {
+      setVolunteerNotice(
+        err instanceof Error ? err.message : 'Could not add volunteer. Please try again.'
+      );
     } finally {
       setAddingVol(false);
     }
@@ -209,8 +237,10 @@ function ManageEventContent() {
 
   const handleRemoveVolunteer = async (email: string) => {
     if (!event) return;
-    const updated = await removeVolunteerFromEvent(event.id, email);
-    if (updated) setEvent(updated);
+    await removeVolunteerFromEvent(event.id, email);
+    if (!isFirebaseConfigured) {
+      setVolunteers((prev) => prev.filter((v) => v.email !== email));
+    }
   };
 
   const handleManualCheckIn = async (reg: Registration) => {
@@ -218,6 +248,7 @@ function ManageEventContent() {
     const res = await checkInByTicketCode({
       rawCode: reg.ticketCode,
       checkedInBy: user?.email || 'executive@department.edu',
+      checkedInByUid: user?.uid,
       expectedEventId: event.id,
     });
     if (res.status === 'success' && !isFirebaseConfigured) {
@@ -628,12 +659,12 @@ function ManageEventContent() {
           )}
 
           <ul className="mt-4 space-y-2">
-            {event.volunteerEmails.length === 0 ? (
+            {volunteers.length === 0 ? (
               <li className="rounded-xl bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
                 No volunteers assigned yet.
               </li>
             ) : (
-              event.volunteerEmails.map((email) => (
+              volunteers.map(({ email }) => (
                 <li
                   key={email}
                   className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"

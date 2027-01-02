@@ -28,7 +28,7 @@ export default function AuthPage() {
       if (mode === 'signin') {
         await signInWithEmail(email, password);
       } else {
-        await signUpWithEmail({ email, password, displayName, role: 'attendee', department });
+        await signUpWithEmail({ email, password, displayName, department });
       }
       router.push('/');
     } catch (err) {

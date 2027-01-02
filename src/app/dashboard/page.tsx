@@ -29,7 +29,7 @@ import {
 } from '@/lib/utils';
 
 export default function DashboardPage() {
-  const { user, loading: authLoading, isDemoMode, signInAsDemo } = useAuth();
+  const { user, emailVerified, loading: authLoading, isDemoMode, signInAsDemo } = useAuth();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   const [events, setEvents] = useState<TranquiloEvent[]>([]);
@@ -112,6 +112,10 @@ export default function DashboardPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (!isDemoMode && !emailVerified) {
+      alert('Please verify your email address before hosting an event.');
+      return;
+    }
     if (!flyerUrl) {
       setFlyerError('Please upload an event picture or flyer before publishing.');
       return;
@@ -132,7 +136,7 @@ export default function DashboardPage() {
         endTime,
         venue: venue.trim(),
         department: department.trim() || 'Department',
-        capacity: Math.max(1, Number(capacity) || 100),
+        capacity: Math.max(1, Math.floor(Number(capacity) || 100)),
         coverColor,
         flyerUrl,
         status: 'published',
@@ -232,14 +236,23 @@ export default function DashboardPage() {
             Manage hosted events, copy shareable registration links, and grant volunteer check-in access.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => dialogRef.current?.showModal()}
-          className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          <span>Host new event</span>
-        </button>
+        <div className="flex flex-col items-end gap-1.5">
+          <button
+            type="button"
+            disabled={!isDemoMode && !emailVerified}
+            onClick={() => dialogRef.current?.showModal()}
+            title={!isDemoMode && !emailVerified ? 'Verify your email address first to host events' : undefined}
+            className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Host new event</span>
+          </button>
+          {!isDemoMode && !emailVerified && (
+            <p className="text-xs font-medium text-amber-800">
+              Verify your email above to host events.
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Stats */}
@@ -277,8 +290,10 @@ export default function DashboardPage() {
             </p>
             <button
               type="button"
+              disabled={!isDemoMode && !emailVerified}
               onClick={() => dialogRef.current?.showModal()}
-              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800"
+              title={!isDemoMode && !emailVerified ? 'Verify your email address first to host events' : undefined}
+              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               <span>Host new event</span>
@@ -327,10 +342,6 @@ export default function DashboardPage() {
                       <span className="inline-flex items-center gap-1.5">
                         <QrCode className="h-4 w-4 text-emerald-600" aria-hidden="true" />
                         {evt.checkedInCount} checked in ({pct}%)
-                      </span>
-                      <span>
-                        {evt.volunteerEmails.length}{' '}
-                        {evt.volunteerEmails.length === 1 ? 'volunteer' : 'volunteers'} assigned
                       </span>
                     </div>
                   </div>

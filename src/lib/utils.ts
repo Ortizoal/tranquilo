@@ -11,9 +11,13 @@ export function slugify(text: string): string {
 }
 
 export function generateTicketCode(): string {
+  // 32-character alphabet (no I/O/0/1) allows unbiased indexing via & 31
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const block = (len: number) =>
-    Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  const block = (len: number) => {
+    const bytes = new Uint8Array(len);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => chars[b & 31]).join('');
+  };
   return `TRQ-${block(4)}-${block(4)}`;
 }
 

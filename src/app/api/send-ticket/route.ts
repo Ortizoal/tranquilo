@@ -18,7 +18,7 @@ const payloadSchema = z.object({
   eventTitle: z.string().trim().min(1).max(200).optional(),
   eventDate: z.string().trim().min(1).max(100).optional(),
   eventStartTime: z.string().trim().min(1).max(100).optional(),
-  eventVenue: z.string().trim().min(1).max(200).optional(),
+  eventVenue: z.string().trim().min(1).max(250).optional(),
   eventSlug: z.string().trim().min(1).max(120).regex(/^[a-z0-9-]+$/i),
   ticketCode: z.string().trim().toUpperCase().regex(/^TRQ-[A-Z0-9]{4}-[A-Z0-9]{4}$/),
   contact: z.string().trim().max(40).optional(),
@@ -129,14 +129,7 @@ export async function POST(req: Request) {
         );
       }
 
-      if (verifiedEvent.organizerEmail && normalizedEmail === verifiedEvent.organizerEmail) {
-        return NextResponse.json(
-          { sent: false, message: 'Event hosts cannot receive a ticket with their own email.' },
-          { status: 403 }
-        );
-      }
-
-      if (verifiedEvent.capacity > 0 && verifiedEvent.registeredCount > verifiedEvent.capacity + 2) {
+      if (verifiedEvent.capacity > 0 && verifiedEvent.registeredCount > verifiedEvent.capacity) {
         return NextResponse.json(
           { sent: false, message: 'This event has reached full capacity.' },
           { status: 409 }

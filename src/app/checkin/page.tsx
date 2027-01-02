@@ -56,6 +56,7 @@ function CheckInContent() {
         const result = await checkInByTicketCode({
           rawCode,
           checkedInBy: user?.email || 'volunteer@department.edu',
+          checkedInByUid: user?.uid,
           expectedEventId: selectedEventId || undefined,
           allowedEventIds: events.map((e) => e.id),
         });

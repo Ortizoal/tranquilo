@@ -5,6 +5,7 @@ import React, { Suspense } from 'react';
 import { AuthProvider } from '@/components/AuthProvider';
 import { Navbar } from '@/components/Navbar';
 import { SetupBanner } from '@/components/SetupBanner';
+import { EmailVerifyBanner } from '@/components/EmailVerifyBanner';
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
@@ -119,6 +120,7 @@ export default function RootLayout({
         />
         <AuthProvider>
           <SetupBanner />
+          <EmailVerifyBanner />
           <Suspense fallback={<div className="h-16 border-b border-slate-200/80 bg-white" />}>
             <Navbar />
           </Suspense>

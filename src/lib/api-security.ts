@@ -125,10 +125,15 @@ export async function verifyFirebaseIdToken(req: Request): Promise<VerifiedFireb
   if (!res.ok) return null;
 
   const data = (await res.json()) as {
-    users?: Array<{ localId?: string; email?: string; displayName?: string }>;
+    users?: Array<{
+      localId?: string;
+      email?: string;
+      emailVerified?: boolean;
+      displayName?: string;
+    }>;
   };
   const fbUser = data.users?.[0];
-  if (!fbUser?.localId || !fbUser.email) return null;
+  if (!fbUser?.localId || !fbUser.email || fbUser.emailVerified !== true) return null;
 
   return {
     uid: fbUser.localId,
@@ -143,7 +148,6 @@ type FirestoreField = {
   stringValue?: string;
   integerValue?: string;
   doubleValue?: number;
-  arrayValue?: { values?: FirestoreField[] };
 };
 
 interface FirestoreDoc {
@@ -162,14 +166,6 @@ function getNumber(fields: Record<string, FirestoreField>, key: string): number 
   return 0;
 }
 
-function getStringArray(fields: Record<string, FirestoreField>, key: string): string[] {
-  const vals = fields[key]?.arrayValue?.values ?? [];
-  return vals
-    .map((v) => v.stringValue ?? '')
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-}
-
 export interface VerifiedEventData {
   id: string;
   slug: string;
@@ -182,8 +178,6 @@ export interface VerifiedEventData {
   status: string;
   organizerId: string;
   organizerName: string;
-  organizerEmail: string;
-  volunteerEmails: string[];
 }
 
 function parseEventDoc(doc: FirestoreDoc): VerifiedEventData | null {
@@ -202,8 +196,6 @@ function parseEventDoc(doc: FirestoreDoc): VerifiedEventData | null {
     status: getString(f, 'status'),
     organizerId: getString(f, 'organizerId'),
     organizerName: getString(f, 'organizerName'),
-    organizerEmail: getString(f, 'organizerEmail').toLowerCase(),
-    volunteerEmails: getStringArray(f, 'volunteerEmails'),
   };
 }
 
@@ -288,4 +280,21 @@ export async function fetchEventAndCallerRole(params: {
   }
 
   return { event: parseEventDoc(eventDoc), role };
+}
+
+export async function isVolunteerAssignedToEvent(params: {
+  eventId: string;
+  volunteerEmail: string;
+  idToken: string;
+}): Promise<boolean> {
+  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  if (!projectId) return false;
+
+  const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents`;
+  const url = `${base}/events/${encodeURIComponent(params.eventId)}/volunteers/${encodeURIComponent(params.volunteerEmail.toLowerCase())}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${params.idToken}` },
+    cache: 'no-store',
+  });
+  return res.ok;
 }

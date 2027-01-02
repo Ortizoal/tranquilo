@@ -21,6 +21,7 @@ export interface UserProfile {
   createdAt: string;
 }
 
+// Public-safe event document stored at /events/{eventId} (contains no personal emails)
 export interface TranquiloEvent {
   id: string;
   slug: string;
@@ -40,10 +41,23 @@ export interface TranquiloEvent {
   status: EventStatus;
   organizerId: string;
   organizerName: string;
-  organizerEmail: string;
-  volunteerEmails: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+// Private organizer metadata stored at /eventPrivate/{eventId}
+export interface EventPrivate {
+  eventId: string;
+  organizerId: string;
+  organizerEmail: string;
+}
+
+// Volunteer record stored at /events/{eventId}/volunteers/{email}
+export interface EventVolunteer {
+  eventId: string;
+  email: string;
+  addedBy: string;
+  createdAt: string;
 }
 
 export interface Registration {
@@ -63,6 +77,7 @@ export interface Registration {
   checkedIn: boolean;
   checkedInAt: string | null;
   checkedInBy: string | null;
+  checkedInByUid?: string | null;
   emailStatus: 'sent' | 'preview' | 'failed';
   createdAt: string;
 }

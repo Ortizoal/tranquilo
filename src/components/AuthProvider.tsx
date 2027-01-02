@@ -8,6 +8,7 @@ import {
   signInWithPopup,
   signOut as firebaseSignOut,
   updateProfile,
+  sendEmailVerification,
 } from 'firebase/auth';
 import { getFirebaseAuth, googleProvider, isFirebaseConfigured } from '@/lib/firebase';
 import { getOrCreateUserProfile } from '@/lib/store';
@@ -16,6 +17,7 @@ import type { UserProfile, UserRole } from '@/types';
 
 interface AuthContextValue {
   user: UserProfile | null;
+  emailVerified: boolean;
   loading: boolean;
   isDemoMode: boolean;
   signInWithEmail: (email: string, password: string) => Promise<void>;
@@ -23,18 +25,35 @@ interface AuthContextValue {
     email: string;
     password: string;
     displayName: string;
-    role: UserRole;
     department?: string;
   }) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshAuthStatus: () => Promise<boolean>;
   signInAsDemo: (role: UserRole, email?: string, displayName?: string) => void;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function buildFallbackProfile(
+  fbUser: { uid: string; email: string | null; displayName: string | null },
+  displayNameOverride?: string,
+  department = ''
+): UserProfile {
+  return {
+    uid: fbUser.uid,
+    email: (fbUser.email || '').trim().toLowerCase(),
+    displayName: displayNameOverride || fbUser.displayName || 'Tranquilo User',
+    role: 'attendee',
+    department,
+    createdAt: new Date().toISOString(),
+  };
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [emailVerified, setEmailVerified] = useState(true);
   const [loading, setLoading] = useState(true);
   const isDemoMode = !isFirebaseConfigured;
 
@@ -52,6 +71,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         setUser(null);
       }
+      setEmailVerified(true);
       setLoading(false);
       return;
     }
@@ -59,6 +79,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
         setUser(null);
+        setEmailVerified(true);
+        setLoading(false);
+        return;
+      }
+      setEmailVerified(fbUser.emailVerified);
+      if (!fbUser.emailVerified) {
+        // Keep unverified email/password accounts in memory until email verification completes
+        setUser(buildFallbackProfile(fbUser));
         setLoading(false);
         return;
       }
@@ -71,13 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(profile);
       } catch (err) {
         console.error('Failed to load user profile:', err);
-        setUser({
-          uid: fbUser.uid,
-          email: (fbUser.email || '').toLowerCase(),
-          displayName: fbUser.displayName || 'Tranquilo User',
-          role: 'attendee',
-          createdAt: new Date().toISOString(),
-        });
+        setUser(buildFallbackProfile(fbUser));
       } finally {
         setLoading(false);
       }
@@ -106,9 +128,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
       window.localStorage.setItem(SEED_USER_KEY, JSON.stringify(demoProfile));
       setUser(demoProfile);
+      setEmailVerified(true);
       return;
     }
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    setEmailVerified(cred.user.emailVerified);
+    if (!cred.user.emailVerified) {
+      setUser(
+        buildFallbackProfile(
+          cred.user,
+          cred.user.displayName || email.split('@')[0]
+        )
+      );
+      return;
+    }
     const profile = await getOrCreateUserProfile(
       cred.user.uid,
       cred.user.email || email,
@@ -122,13 +155,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       email,
       password,
       displayName,
-      role,
       department = '',
     }: {
       email: string;
       password: string;
       displayName: string;
-      role: UserRole;
       department?: string;
     }) => {
       const auth = getFirebaseAuth();
@@ -138,21 +169,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           uid: `demo_${Date.now()}`,
           email: normalized,
           displayName: displayName.trim(),
-          role,
+          role: 'attendee',
           department: department.trim(),
           createdAt: new Date().toISOString(),
         };
         window.localStorage.setItem(SEED_USER_KEY, JSON.stringify(demoProfile));
         setUser(demoProfile);
+        setEmailVerified(true);
         return;
       }
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
       await updateProfile(cred.user, { displayName: displayName.trim() });
+      try {
+        await sendEmailVerification(cred.user);
+      } catch (err) {
+        console.error('Failed to send verification email:', err);
+      }
+      setEmailVerified(cred.user.emailVerified);
+      // Defer Firestore /users/{uid} creation until email_verified is true (enforced by rules)
+      if (!cred.user.emailVerified) {
+        setUser(buildFallbackProfile(cred.user, displayName.trim(), department.trim()));
+        return;
+      }
       const profile = await getOrCreateUserProfile(
         cred.user.uid,
         cred.user.email || email,
         displayName.trim(),
-        role,
         department.trim()
       );
       setUser(profile);
@@ -165,15 +207,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!auth) {
       window.localStorage.setItem(SEED_USER_KEY, JSON.stringify(DEMO_EXECUTIVE_USER));
       setUser(DEMO_EXECUTIVE_USER);
+      setEmailVerified(true);
       return;
     }
     const cred = await signInWithPopup(auth, googleProvider);
+    setEmailVerified(cred.user.emailVerified);
+    if (!cred.user.emailVerified) {
+      setUser(buildFallbackProfile(cred.user));
+      return;
+    }
     const profile = await getOrCreateUserProfile(
       cred.user.uid,
       cred.user.email || '',
       cred.user.displayName || 'Tranquilo User'
     );
     setUser(profile);
+  }, []);
+
+  const resendVerificationEmail = useCallback(async () => {
+    const auth = getFirebaseAuth();
+    if (!auth?.currentUser) return;
+    await sendEmailVerification(auth.currentUser);
+  }, []);
+
+  const refreshAuthStatus = useCallback(async (): Promise<boolean> => {
+    const auth = getFirebaseAuth();
+    if (!auth?.currentUser) return false;
+    await auth.currentUser.reload();
+    await auth.currentUser.getIdToken(true);
+    const verified = auth.currentUser.emailVerified;
+    setEmailVerified(verified);
+    if (verified) {
+      try {
+        const profile = await getOrCreateUserProfile(
+          auth.currentUser.uid,
+          auth.currentUser.email || '',
+          auth.currentUser.displayName || 'Tranquilo User'
+        );
+        setUser(profile);
+      } catch (err) {
+        console.error('Failed to persist verified user profile:', err);
+      }
+    }
+    return verified;
   }, []);
 
   const signInAsDemo = useCallback(
@@ -206,6 +282,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
       window.localStorage.setItem(SEED_USER_KEY, JSON.stringify(profile));
       setUser(profile);
+      setEmailVerified(true);
     },
     []
   );
@@ -218,17 +295,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       window.localStorage.removeItem(SEED_USER_KEY);
     }
     setUser(null);
+    setEmailVerified(true);
   }, []);
 
   return (
     <AuthContext.Provider
       value={{
         user,
+        emailVerified,
         loading,
         isDemoMode,
         signInWithEmail,
         signUpWithEmail,
         signInWithGoogle,
+        resendVerificationEmail,
+        refreshAuthStatus,
         signInAsDemo,
         signOut,
       }}

@@ -31,7 +31,7 @@ import {
 function EventShareContent() {
   const params = useParams<{ slug: string }>();
   const slug = params?.slug;
-  const { user } = useAuth();
+  const { user, emailVerified } = useAuth();
 
   const [event, setEvent] = useState<TranquiloEvent | null>(null);
   const [loading, setLoading] = useState(true);
@@ -65,12 +65,7 @@ function EventShareContent() {
       .finally(() => setLoading(false));
   }, [slug]);
 
-  const isHost = Boolean(
-    user &&
-      event &&
-      (user.uid === event.organizerId ||
-        user.email.toLowerCase() === event.organizerEmail.toLowerCase())
-  );
+  const isHost = Boolean(user && event && user.uid === event.organizerId);
 
   useEffect(() => {
     if (user && event && !isHost) {
@@ -96,7 +91,8 @@ function EventShareContent() {
     if (!event) return;
     setError('');
 
-    if (attendeeEmail.trim().toLowerCase() === event.organizerEmail.toLowerCase()) {
+    const normalizedEmail = attendeeEmail.trim().toLowerCase();
+    if (isHost && user && normalizedEmail === user.email.toLowerCase()) {
       setError(
         'As the host of this event, you cannot register with your own email. Enter another attendee’s details to register them on their behalf.'
       );
@@ -106,13 +102,17 @@ function EventShareContent() {
     setSubmitting(true);
 
     try {
+      // Only attach userId when the signed-in user has a verified email matching their registration email
+      const matchingUserId =
+        user && emailVerified && normalizedEmail === user.email.toLowerCase() ? user.uid : null;
+
       const reg = await registerForEvent({
         event,
         attendeeName,
-        attendeeEmail,
+        attendeeEmail: normalizedEmail,
         contact,
         program,
-        userId: user?.uid ?? null,
+        userId: matchingUserId,
       });
 
       // Dispatch confirmation email + QR ticket via Vercel API route
@@ -152,12 +152,13 @@ function EventShareContent() {
         finalEmailStatus = 'preview';
       }
 
-      // Updating emailStatus on the registration doc requires organizer/volunteer permissions in Firestore rules;
-      // ignore permission errors for public attendees so they always see their QR ticket immediately.
-      try {
-        await updateRegistrationEmailStatus(reg.id, finalEmailStatus);
-      } catch {
-        // Non-critical metadata update for unauthenticated attendees
+      // Only event organizer/executives have permission to update emailStatus on Firestore
+      if (user && (user.uid === event.organizerId || user.role === 'executive')) {
+        try {
+          await updateRegistrationEmailStatus(reg.id, finalEmailStatus);
+        } catch {
+          // Non-critical metadata update
+        }
       }
       setEmailMessage(msg);
       setTicket({ ...reg, emailStatus: finalEmailStatus });
@@ -388,7 +389,7 @@ function EventShareContent() {
               <div className="mt-5 rounded-2xl border border-rose-200 bg-rose-50 p-5 text-center">
                 <p className="font-semibold text-rose-900">This event has reached full capacity.</p>
                 <p className="mt-1 text-xs text-rose-700">
-                  Contact {event.organizerEmail} if you need assistance.
+                  Please contact {event.organizerName} or your department executives for assistance.
                 </p>
               </div>
             ) : (

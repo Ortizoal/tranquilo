@@ -1,5 +1,6 @@
 import {
   collection,
+  collectionGroup,
   doc,
   getDoc,
   getDocs,
@@ -10,16 +11,19 @@ import {
   where,
   increment,
   runTransaction,
+  writeBatch,
   onSnapshot,
 } from 'firebase/firestore';
 import { getFirebaseDb, isFirebaseConfigured } from './firebase';
 import {
   INITIAL_EVENTS,
   INITIAL_REGISTRATIONS,
+  INITIAL_VOLUNTEERS,
   SEED_EVENTS_KEY,
   SEED_REGISTRATIONS_KEY,
+  SEED_VOLUNTEERS_KEY,
 } from './seed';
-import type { TranquiloEvent, Registration, UserProfile } from '@/types';
+import type { EventVolunteer, Registration, TranquiloEvent, UserProfile } from '@/types';
 import { generateId, generateTicketCode, slugify } from './utils';
 
 // ---------- Local Preview Storage Helpers ----------
@@ -47,6 +51,25 @@ function writeLocalEvents(events: TranquiloEvent[]): void {
   window.localStorage.setItem(SEED_EVENTS_KEY, JSON.stringify(events));
 }
 
+function readLocalVolunteers(): EventVolunteer[] {
+  if (!canUseStorage()) return INITIAL_VOLUNTEERS;
+  const raw = window.localStorage.getItem(SEED_VOLUNTEERS_KEY);
+  if (!raw) {
+    window.localStorage.setItem(SEED_VOLUNTEERS_KEY, JSON.stringify(INITIAL_VOLUNTEERS));
+    return INITIAL_VOLUNTEERS;
+  }
+  try {
+    return JSON.parse(raw) as EventVolunteer[];
+  } catch {
+    return INITIAL_VOLUNTEERS;
+  }
+}
+
+function writeLocalVolunteers(volunteers: EventVolunteer[]): void {
+  if (!canUseStorage()) return;
+  window.localStorage.setItem(SEED_VOLUNTEERS_KEY, JSON.stringify(volunteers));
+}
+
 function readLocalRegistrations(): Registration[] {
   if (!canUseStorage()) return INITIAL_REGISTRATIONS;
   const raw = window.localStorage.getItem(SEED_REGISTRATIONS_KEY);
@@ -72,7 +95,6 @@ export async function getOrCreateUserProfile(
   uid: string,
   email: string,
   displayName: string,
-  preferredRole: UserProfile['role'] = 'attendee',
   department = ''
 ): Promise<UserProfile> {
   const normalizedEmail = email.trim().toLowerCase();
@@ -84,12 +106,13 @@ export async function getOrCreateUserProfile(
     if (snap.exists()) {
       return snap.data() as UserProfile;
     }
+    // Always initialize new accounts as 'attendee' to match Firestore rules
     const profile: UserProfile = {
       uid,
       email: normalizedEmail,
-      displayName: displayName || normalizedEmail.split('@')[0],
-      role: preferredRole,
-      department,
+      displayName: (displayName || normalizedEmail.split('@')[0]).slice(0, 150),
+      role: 'attendee',
+      department: department.slice(0, 150),
       createdAt: new Date().toISOString(),
     };
     await setDoc(ref, profile);
@@ -100,7 +123,7 @@ export async function getOrCreateUserProfile(
     uid,
     email: normalizedEmail,
     displayName: displayName || normalizedEmail.split('@')[0],
-    role: preferredRole,
+    role: 'attendee',
     department,
     createdAt: new Date().toISOString(),
   };
@@ -126,32 +149,56 @@ export async function listManagedEvents(user: UserProfile): Promise<TranquiloEve
   const email = user.email.toLowerCase();
   const db = getFirebaseDb();
   if (db) {
-    // Executives see all events; others see events they organize or volunteer for
     if (user.role === 'executive') {
       const snap = await getDocs(collection(db, 'events'));
       return snap.docs
         .map((d) => ({ id: d.id, ...(d.data() as Omit<TranquiloEvent, 'id'>) }))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
+
     const ownedSnap = await getDocs(
       query(collection(db, 'events'), where('organizerId', '==', user.uid))
     );
-    const volSnap = await getDocs(
-      query(collection(db, 'events'), where('volunteerEmails', 'array-contains', email))
-    );
     const map = new Map<string, TranquiloEvent>();
-    [...ownedSnap.docs, ...volSnap.docs].forEach((d) => {
+    ownedSnap.docs.forEach((d) => {
       map.set(d.id, { id: d.id, ...(d.data() as Omit<TranquiloEvent, 'id'>) });
     });
+
+    // Lookup events where this user is assigned in the private volunteers subcollection
+    try {
+      const volSnap = await getDocs(
+        query(collectionGroup(db, 'volunteers'), where('email', '==', email))
+      );
+      const volEventIds = Array.from(
+        new Set(
+          volSnap.docs
+            .map((d) => (d.data() as EventVolunteer).eventId)
+            .filter((eid) => Boolean(eid) && !map.has(eid))
+        )
+      );
+      const volEvents = await Promise.all(volEventIds.map((eid) => getEventById(eid)));
+      volEvents.forEach((evt) => {
+        if (evt) map.set(evt.id, evt);
+      });
+    } catch (err) {
+      // Unverified email/password accounts cannot query volunteers until verified
+      console.warn('Could not load volunteer event assignments:', err);
+    }
+
     return Array.from(map.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  const volEventIds = new Set(
+    readLocalVolunteers()
+      .filter((v) => v.email.toLowerCase() === email)
+      .map((v) => v.eventId)
+  );
   return readLocalEvents()
     .filter(
       (e) =>
         user.role === 'executive' ||
         e.organizerId === user.uid ||
-        e.volunteerEmails.map((v) => v.toLowerCase()).includes(email)
+        volEventIds.has(e.id)
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
@@ -159,7 +206,6 @@ export async function listManagedEvents(user: UserProfile): Promise<TranquiloEve
 export async function getEventBySlug(slug: string): Promise<TranquiloEvent | null> {
   const db = getFirebaseDb();
   if (db) {
-    // Must filter by status == 'published' so unauthenticated attendees pass Firestore security rules
     const q = query(
       collection(db, 'events'),
       where('slug', '==', slug),
@@ -210,27 +256,39 @@ export function subscribeToEvent(
 
 export type CreateEventInput = Omit<
   TranquiloEvent,
-  | 'id'
-  | 'slug'
-  | 'registeredCount'
-  | 'checkedInCount'
-  | 'createdAt'
-  | 'updatedAt'
->;
+  'id' | 'slug' | 'registeredCount' | 'checkedInCount' | 'createdAt' | 'updatedAt'
+> & {
+  organizerEmail: string;
+  volunteerEmails?: string[];
+};
 
 export async function createEvent(input: CreateEventInput): Promise<TranquiloEvent> {
   const id = generateId('evt');
   const baseSlug = slugify(input.title) || 'event';
   const slug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
   const now = new Date().toISOString();
+  const normalizedOrganizerEmail = input.organizerEmail.trim().toLowerCase();
+  const volunteerEmails = Array.from(
+    new Set((input.volunteerEmails || []).map((e) => e.trim().toLowerCase()).filter(Boolean))
+  );
 
   const event: TranquiloEvent = {
-    ...input,
     id,
     slug,
-    volunteerEmails: Array.from(
-      new Set(input.volunteerEmails.map((e) => e.trim().toLowerCase()).filter(Boolean))
-    ),
+    title: input.title,
+    description: input.description,
+    category: input.category,
+    date: input.date,
+    startTime: input.startTime,
+    endTime: input.endTime,
+    venue: input.venue,
+    department: input.department,
+    capacity: input.capacity,
+    coverColor: input.coverColor,
+    ...(input.flyerUrl ? { flyerUrl: input.flyerUrl } : {}),
+    status: input.status,
+    organizerId: input.organizerId,
+    organizerName: input.organizerName,
     registeredCount: 0,
     checkedInCount: 0,
     createdAt: now,
@@ -239,29 +297,63 @@ export async function createEvent(input: CreateEventInput): Promise<TranquiloEve
 
   const db = getFirebaseDb();
   if (db) {
-    await setDoc(doc(db, 'events', id), event);
+    // Atomically create public event, slug lock, private organizer metadata, and counter-coupling state
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'events', id), event);
+    batch.set(doc(db, 'eventSlugs', slug), {
+      slug,
+      eventId: id,
+      organizerId: input.organizerId,
+      createdAt: now,
+    });
+    batch.set(doc(db, 'eventPrivate', id), {
+      eventId: id,
+      organizerId: input.organizerId,
+      organizerEmail: normalizedOrganizerEmail,
+    });
+    batch.set(doc(db, 'eventState', id), {
+      eventId: id,
+      lastRegId: null,
+      lastCheckedInRegId: null,
+      updatedAt: now,
+    });
+    await batch.commit();
+
+    // Add initial volunteers into the protected subcollection after the event exists
+    if (volunteerEmails.length > 0) {
+      await Promise.allSettled(
+        volunteerEmails.map((email) => addVolunteerToEvent(id, email, input.organizerId))
+      );
+    }
     return event;
   }
 
-  const events = readLocalEvents();
-  writeLocalEvents([event, ...events]);
+  writeLocalEvents([event, ...readLocalEvents()]);
+  if (volunteerEmails.length > 0) {
+    const existing = readLocalVolunteers();
+    const added: EventVolunteer[] = volunteerEmails.map((email) => ({
+      eventId: id,
+      email,
+      addedBy: input.organizerId,
+      createdAt: now,
+    }));
+    writeLocalVolunteers([...added, ...existing]);
+  }
   return event;
 }
 
 export async function updateEvent(
   eventId: string,
-  updates: Partial<Omit<TranquiloEvent, 'id' | 'createdAt'>>
+  updates: Partial<
+    Omit<
+      TranquiloEvent,
+      'id' | 'slug' | 'organizerId' | 'registeredCount' | 'checkedInCount' | 'createdAt'
+    >
+  >
 ): Promise<TranquiloEvent | null> {
   const now = new Date().toISOString();
   const normalizedUpdates = {
     ...updates,
-    ...(updates.volunteerEmails
-      ? {
-          volunteerEmails: Array.from(
-            new Set(updates.volunteerEmails.map((e) => e.trim().toLowerCase()).filter(Boolean))
-          ),
-        }
-      : {}),
     updatedAt: now,
   };
 
@@ -282,41 +374,126 @@ export async function updateEvent(
 export async function deleteEvent(eventId: string): Promise<void> {
   const db = getFirebaseDb();
   if (db) {
-    await deleteDoc(doc(db, 'events', eventId));
+    const event = await getEventById(eventId);
+    const [regsSnap, volsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'registrations'), where('eventId', '==', eventId))),
+      getDocs(collection(db, 'events', eventId, 'volunteers')),
+    ]);
+
+    const childRefs = [
+      ...regsSnap.docs.map((d) => d.ref),
+      ...volsSnap.docs.map((d) => d.ref),
+    ];
+
+    // Delete child documents in chunks under Firestore's 500-op limit while events/{eventId} still exists for rule authorization
+    const chunkSize = 400;
+    for (let i = 0; i < childRefs.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      childRefs.slice(i, i + chunkSize).forEach((ref) => batch.delete(ref));
+      await batch.commit();
+    }
+
+    // Atomically delete companion metadata docs and parent event together so !existsAfter(events/{eventId}) always holds
+    const finalBatch = writeBatch(db);
+    finalBatch.delete(doc(db, 'eventPrivate', eventId));
+    finalBatch.delete(doc(db, 'eventState', eventId));
+    if (event) {
+      finalBatch.delete(doc(db, 'eventSlugs', event.slug));
+    }
+    finalBatch.delete(doc(db, 'events', eventId));
+    await finalBatch.commit();
     return;
   }
-  const events = readLocalEvents().filter((e) => e.id !== eventId);
-  writeLocalEvents(events);
-  const regs = readLocalRegistrations().filter((r) => r.eventId !== eventId);
-  writeLocalRegistrations(regs);
+
+  writeLocalEvents(readLocalEvents().filter((e) => e.id !== eventId));
+  writeLocalVolunteers(readLocalVolunteers().filter((v) => v.eventId !== eventId));
+  writeLocalRegistrations(readLocalRegistrations().filter((r) => r.eventId !== eventId));
 }
 
-// ---------- Volunteers ----------
+// ---------- Volunteers (Protected Subcollection) ----------
+
+export async function listVolunteersForEvent(eventId: string): Promise<EventVolunteer[]> {
+  const db = getFirebaseDb();
+  if (db) {
+    const snap = await getDocs(collection(db, 'events', eventId, 'volunteers'));
+    return snap.docs
+      .map((d) => d.data() as EventVolunteer)
+      .sort((a, b) => a.email.localeCompare(b.email));
+  }
+  return readLocalVolunteers()
+    .filter((v) => v.eventId === eventId)
+    .sort((a, b) => a.email.localeCompare(b.email));
+}
+
+export function subscribeToVolunteersForEvent(
+  eventId: string,
+  onUpdate: (volunteers: EventVolunteer[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  const db = getFirebaseDb();
+  if (db) {
+    return onSnapshot(
+      collection(db, 'events', eventId, 'volunteers'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as EventVolunteer)
+          .sort((a, b) => a.email.localeCompare(b.email));
+        onUpdate(list);
+      },
+      (err) => {
+        onError?.(err);
+      }
+    );
+  }
+  onUpdate(
+    readLocalVolunteers()
+      .filter((v) => v.eventId === eventId)
+      .sort((a, b) => a.email.localeCompare(b.email))
+  );
+  return () => {};
+}
 
 export async function addVolunteerToEvent(
   eventId: string,
-  email: string
-): Promise<TranquiloEvent | null> {
+  email: string,
+  addedByUid?: string
+): Promise<EventVolunteer | null> {
   const normalized = email.trim().toLowerCase();
   if (!normalized) return null;
-  const event = await getEventById(eventId);
-  if (!event) return null;
-  if (event.volunteerEmails.includes(normalized)) return event;
-  return updateEvent(eventId, {
-    volunteerEmails: [...event.volunteerEmails, normalized],
-  });
+  const now = new Date().toISOString();
+  const record: EventVolunteer = {
+    eventId,
+    email: normalized,
+    addedBy: addedByUid || 'unknown',
+    createdAt: now,
+  };
+
+  const db = getFirebaseDb();
+  if (db) {
+    await setDoc(doc(db, 'events', eventId, 'volunteers', normalized), record);
+    return record;
+  }
+
+  const list = readLocalVolunteers();
+  const exists = list.some((v) => v.eventId === eventId && v.email.toLowerCase() === normalized);
+  if (!exists) {
+    writeLocalVolunteers([record, ...list]);
+  }
+  return record;
 }
 
-export async function removeVolunteerFromEvent(
-  eventId: string,
-  email: string
-): Promise<TranquiloEvent | null> {
+export async function removeVolunteerFromEvent(eventId: string, email: string): Promise<void> {
   const normalized = email.trim().toLowerCase();
-  const event = await getEventById(eventId);
-  if (!event) return null;
-  return updateEvent(eventId, {
-    volunteerEmails: event.volunteerEmails.filter((v) => v.toLowerCase() !== normalized),
-  });
+  const db = getFirebaseDb();
+  if (db) {
+    await deleteDoc(doc(db, 'events', eventId, 'volunteers', normalized));
+    return;
+  }
+  writeLocalVolunteers(
+    readLocalVolunteers().filter(
+      (v) => !(v.eventId === eventId && v.email.toLowerCase() === normalized)
+    )
+  );
 }
 
 // ---------- Registrations & Tickets ----------
@@ -330,8 +507,8 @@ export async function registerForEvent(params: {
   userId?: string | null;
 }): Promise<Registration> {
   const normalizedEmail = params.attendeeEmail.trim().toLowerCase();
-  const safeEmail = normalizedEmail.replace(/[^a-z0-9]/g, '_');
-  const id = `reg_${params.event.id}_${safeEmail}`;
+  // Strictly bijective ID: ':' is disallowed in both eventId and email, preventing cross-event collisions
+  const id = `reg_${params.event.id}:${normalizedEmail}`;
   const ticketCode = generateTicketCode();
   const now = new Date().toISOString();
 
@@ -352,27 +529,36 @@ export async function registerForEvent(params: {
     checkedIn: false,
     checkedInAt: null,
     checkedInBy: null,
+    checkedInByUid: null,
     emailStatus: 'preview',
     createdAt: now,
   };
 
   const db = getFirebaseDb();
   if (db) {
+    // Atomically create registration, increment registeredCount, and record lastRegId in eventState
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'registrations', id), registration);
+    batch.update(doc(db, 'events', params.event.id), {
+      registeredCount: increment(1),
+      updatedAt: now,
+    });
+    batch.update(doc(db, 'eventState', params.event.id), {
+      lastRegId: id,
+      updatedAt: now,
+    });
+
     try {
-      await setDoc(doc(db, 'registrations', id), registration);
+      await batch.commit();
     } catch (err) {
       const code = (err as { code?: string })?.code;
       if (code === 'permission-denied' || code === 'already-exists') {
         throw new Error(
-          'This email address is already registered for this event. Check your inbox or My Tickets for your QR pass.'
+          'Could not complete registration. You may already be registered with this email, the event may be full or closed, or you may be trying to register with the host email.'
         );
       }
       throw err;
     }
-    await updateDoc(doc(db, 'events', params.event.id), {
-      registeredCount: increment(1),
-      updatedAt: now,
-    });
     return registration;
   }
 
@@ -385,14 +571,17 @@ export async function registerForEvent(params: {
       'This email address is already registered for this event. Check your inbox or My Tickets for your QR pass.'
     );
   }
-  writeLocalRegistrations([registration, ...regs]);
-
   const events = readLocalEvents();
-  const idx = events.findIndex((e) => e.id === params.event.id);
-  if (idx !== -1) {
-    events[idx] = {
-      ...events[idx],
-      registeredCount: events[idx].registeredCount + 1,
+  const eIdx = events.findIndex((e) => e.id === params.event.id);
+  if (eIdx !== -1 && events[eIdx].registeredCount >= events[eIdx].capacity) {
+    throw new Error('This event has reached full capacity.');
+  }
+
+  writeLocalRegistrations([registration, ...regs]);
+  if (eIdx !== -1) {
+    events[eIdx] = {
+      ...events[eIdx],
+      registeredCount: events[eIdx].registeredCount + 1,
       updatedAt: now,
     };
     writeLocalEvents(events);
@@ -464,11 +653,26 @@ export async function listMyTickets(user: UserProfile): Promise<Registration[]> 
   const email = user.email.toLowerCase();
   const db = getFirebaseDb();
   if (db) {
-    const q = query(collection(db, 'registrations'), where('attendeeEmail', '==', email));
-    const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<Registration, 'id'>) }))
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    // Query both by userId (works even before email verification) and by attendeeEmail (requires verified email)
+    const map = new Map<string, Registration>();
+    const byUidPromise = getDocs(
+      query(collection(db, 'registrations'), where('userId', '==', user.uid))
+    );
+    const byEmailPromise = getDocs(
+      query(collection(db, 'registrations'), where('attendeeEmail', '==', email))
+    );
+    const [byUid, byEmail] = await Promise.allSettled([byUidPromise, byEmailPromise]);
+    if (byUid.status === 'fulfilled') {
+      byUid.value.docs.forEach((d) =>
+        map.set(d.id, { id: d.id, ...(d.data() as Omit<Registration, 'id'>) })
+      );
+    }
+    if (byEmail.status === 'fulfilled') {
+      byEmail.value.docs.forEach((d) =>
+        map.set(d.id, { id: d.id, ...(d.data() as Omit<Registration, 'id'>) })
+      );
+    }
+    return Array.from(map.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
   return readLocalRegistrations()
     .filter((r) => r.userId === user.uid || r.attendeeEmail.toLowerCase() === email)
@@ -489,6 +693,7 @@ export interface CheckInResult {
 export async function checkInByTicketCode(params: {
   rawCode: string;
   checkedInBy: string;
+  checkedInByUid?: string;
   expectedEventId?: string;
   allowedEventIds?: string[];
 }): Promise<CheckInResult> {
@@ -518,7 +723,6 @@ export async function checkInByTicketCode(params: {
         : [];
 
     if (eventIdsToSearch.length > 0) {
-      // Query all allowed events in parallel so Firestore rules can verify access quickly
       const snaps = await Promise.all(
         eventIdsToSearch.map((evtId) =>
           getDocs(
@@ -536,12 +740,10 @@ export async function checkInByTicketCode(params: {
         registration = { id: d.id, ...(d.data() as Omit<Registration, 'id'>) };
       }
     } else {
-      const q = query(collection(db, 'registrations'), where('ticketCode', '==', ticketCode));
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        const d = snap.docs[0];
-        registration = { id: d.id, ...(d.data() as Omit<Registration, 'id'>) };
-      }
+      return {
+        status: 'not_found',
+        message: 'No hosted or assigned events available for check-in. Verify your email or select an event first.',
+      };
     }
   } else {
     registration =
@@ -572,16 +774,20 @@ export async function checkInByTicketCode(params: {
   }
 
   const now = new Date().toISOString();
+  const checkedInBy = params.checkedInBy.trim().toLowerCase();
+  const checkedInByUid = params.checkedInByUid || 'unknown';
   const updated: Registration = {
     ...registration,
     checkedIn: true,
     checkedInAt: now,
-    checkedInBy: params.checkedInBy,
+    checkedInBy,
+    checkedInByUid,
   };
 
   if (db) {
     const regRef = doc(db, 'registrations', registration.id);
     const eventRef = doc(db, 'events', registration.eventId);
+    const eventStateRef = doc(db, 'eventState', registration.eventId);
 
     const txResult = await runTransaction(db, async (tx) => {
       const freshSnap = await tx.get(regRef);
@@ -602,10 +808,15 @@ export async function checkInByTicketCode(params: {
       tx.update(regRef, {
         checkedIn: true,
         checkedInAt: now,
-        checkedInBy: params.checkedInBy,
+        checkedInBy,
+        checkedInByUid,
       });
       tx.update(eventRef, {
         checkedInCount: increment(1),
+        updatedAt: now,
+      });
+      tx.update(eventStateRef, {
+        lastCheckedInRegId: freshReg.id,
         updatedAt: now,
       });
       return {
@@ -615,7 +826,8 @@ export async function checkInByTicketCode(params: {
           ...freshReg,
           checkedIn: true,
           checkedInAt: now,
-          checkedInBy: params.checkedInBy,
+          checkedInBy,
+          checkedInByUid,
         },
       };
     });
@@ -645,11 +857,4 @@ export async function checkInByTicketCode(params: {
     message: `${registration.attendeeName} checked in successfully!`,
     registration: updated,
   };
-}
-
-export function canUserCheckInEvent(user: UserProfile | null, event: TranquiloEvent): boolean {
-  if (!user) return false;
-  if (user.role === 'executive') return true;
-  if (event.organizerId === user.uid) return true;
-  return event.volunteerEmails.map((e) => e.toLowerCase()).includes(user.email.toLowerCase());
 }
