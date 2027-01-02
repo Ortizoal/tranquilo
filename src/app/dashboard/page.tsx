@@ -22,11 +22,11 @@ import type { EventCategory, TranquiloEvent } from '@/types';
 import {
   COVER_THEMES,
   EVENT_CATEGORIES,
+  compressImageToDataUrl,
   formatEventDate,
   formatTime,
   getShareableUrl,
 } from '@/lib/utils';
-import { uploadFlyerImage } from '@/lib/flyer-upload';
 
 export default function DashboardPage() {
   const { user, emailVerified, loading: authLoading, isDemoMode, signInAsDemo } = useAuth();
@@ -49,8 +49,6 @@ export default function DashboardPage() {
   const [capacity, setCapacity] = useState(100);
   const [coverColor, setCoverColor] = useState<string>(COVER_THEMES[0].value);
   const [flyerUrl, setFlyerUrl] = useState<string>('');
-  const [flyerStorage, setFlyerStorage] = useState<'cloudinary' | 'inline' | null>(null);
-  const [uploadingFlyer, setUploadingFlyer] = useState(false);
   const [flyerError, setFlyerError] = useState<string>('');
   const [volunteerEmailsInput, setVolunteerEmailsInput] = useState('');
 
@@ -117,17 +115,20 @@ export default function DashboardPage() {
   const handleFlyerChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setFlyerError('');
     const file = e.target.files?.[0];
-    e.target.value = '';
     if (!file) return;
-    setUploadingFlyer(true);
+    if (!file.type.startsWith('image/')) {
+      setFlyerError('Please select a valid image file (PNG, JPG, or WebP).');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setFlyerError('Image is too large. Please pick a file under 8 MB.');
+      return;
+    }
     try {
-      const result = await uploadFlyerImage(file);
-      setFlyerUrl(result.url);
-      setFlyerStorage(result.storage);
+      const compressed = await compressImageToDataUrl(file, 1200, 0.8);
+      setFlyerUrl(compressed);
     } catch (err) {
-      setFlyerError(err instanceof Error ? err.message : 'Could not upload image.');
-    } finally {
-      setUploadingFlyer(false);
+      setFlyerError(err instanceof Error ? err.message : 'Could not process image.');
     }
   };
 
@@ -199,7 +200,6 @@ export default function DashboardPage() {
       setDescription('');
       setVenue('');
       setFlyerUrl('');
-      setFlyerStorage(null);
       setFlyerError('');
       setVolunteerEmailsInput('');
       dialogRef.current?.close();
@@ -213,6 +213,7 @@ export default function DashboardPage() {
   };
 
   const handleDelete = async (evt: TranquiloEvent) => {
+    if (!user || (user.uid !== evt.organizerId && user.role !== 'executive')) return;
     if (!window.confirm(`Delete "${evt.title}" and all its registrations?`)) return;
     await deleteEvent(evt.id);
     await loadEvents();
@@ -328,6 +329,9 @@ export default function DashboardPage() {
               evt.registeredCount > 0
                 ? Math.round((evt.checkedInCount / evt.registeredCount) * 100)
                 : 0;
+            const canManage = Boolean(
+              user && (user.uid === evt.organizerId || user.role === 'executive')
+            );
             return (
               <article
                 key={evt.id}
@@ -347,6 +351,11 @@ export default function DashboardPage() {
                       <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200">
                         {evt.category}
                       </span>
+                      {!canManage && (
+                        <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-inset ring-indigo-200">
+                          Volunteer
+                        </span>
+                      )}
                       {evt.status !== 'published' && (
                         <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold capitalize text-amber-800 ring-1 ring-inset ring-amber-200">
                           {evt.status}
@@ -406,17 +415,28 @@ export default function DashboardPage() {
                     href={`/dashboard/events/${evt.id}`}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
                   >
-                    <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Manage</span>
+                    {canManage ? (
+                      <>
+                        <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Manage</span>
+                      </>
+                    ) : (
+                      <>
+                        <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Attendees</span>
+                      </>
+                    )}
                   </Link>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete(evt)}
-                    aria-label={`Delete ${evt.title}`}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(evt)}
+                      aria-label={`Delete ${evt.title}`}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               </article>
             );
@@ -613,27 +633,17 @@ export default function DashboardPage() {
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    setFlyerUrl('');
-                    setFlyerStorage(null);
-                  }}
+                  onClick={() => setFlyerUrl('')}
                   className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-lg bg-slate-900/80 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm hover:bg-slate-900"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Remove</span>
                 </button>
-                {flyerStorage === 'cloudinary' && (
-                  <span className="absolute bottom-2.5 left-2.5 rounded-full bg-emerald-700/90 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm">
-                    Uploaded to CDN
-                  </span>
-                )}
               </div>
             ) : (
               <label
                 htmlFor="evt-flyer"
-                className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed px-4 py-6 text-center transition ${
-                  uploadingFlyer ? 'cursor-wait opacity-70' : 'cursor-pointer'
-                } ${
+                className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed px-4 py-6 text-center transition ${
                   flyerError
                     ? 'border-rose-400 bg-rose-50/60 hover:border-rose-500'
                     : 'border-slate-300 bg-slate-50 hover:border-teal-500 hover:bg-teal-50/40'
@@ -644,18 +654,15 @@ export default function DashboardPage() {
                   aria-hidden="true"
                 />
                 <span className="text-xs font-semibold text-slate-800">
-                  {uploadingFlyer
-                    ? 'Uploading flyer...'
-                    : 'Click to upload an event flyer or cover photo (required)'}
+                  Click to upload an event flyer or cover photo (required)
                 </span>
                 <span className="text-[11px] text-slate-500">
-                  PNG, JPG, or WebP · automatically resized and optimized
+                  PNG, JPG, or WebP · automatically resized for fast loading
                 </span>
                 <input
                   id="evt-flyer"
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  disabled={uploadingFlyer}
+                  accept="image/*"
                   aria-required="true"
                   aria-invalid={Boolean(flyerError)}
                   onChange={(e) => void handleFlyerChange(e)}
@@ -703,10 +710,10 @@ export default function DashboardPage() {
             </button>
             <button
               type="submit"
-              disabled={creating || uploadingFlyer}
+              disabled={creating}
               className="rounded-xl bg-teal-700 px-5 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
             >
-              {creating ? 'Publishing...' : uploadingFlyer ? 'Uploading flyer...' : 'Publish Event'}
+              {creating ? 'Publishing...' : 'Publish Event'}
             </button>
           </div>
         </form>

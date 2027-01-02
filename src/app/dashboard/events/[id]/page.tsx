@@ -15,6 +15,7 @@ import {
   Search,
   Pencil,
   RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   addVolunteerToEvent,
@@ -103,18 +104,26 @@ function ManageEventContent() {
       }
     );
 
+    return () => {
+      unsubEvent();
+      unsubRegs();
+    };
+  }, [eventId, authLoading, user]);
+
+  const isOwnerOrExec = Boolean(
+    user && event && (user.uid === event.organizerId || user.role === 'executive')
+  );
+
+  // Only owners/executives can list the protected volunteers subcollection
+  useEffect(() => {
+    if (!eventId || !isOwnerOrExec) return;
     const unsubVols = subscribeToVolunteersForEvent(
       eventId,
       (vols) => setVolunteers(vols),
       (err) => console.warn('Volunteers listener notice:', err)
     );
-
-    return () => {
-      unsubEvent();
-      unsubRegs();
-      unsubVols();
-    };
-  }, [eventId, authLoading, user]);
+    return () => unsubVols();
+  }, [eventId, isOwnerOrExec]);
 
   const handleManualRefresh = useCallback(async () => {
     if (!eventId) return;
@@ -123,11 +132,13 @@ function ManageEventContent() {
       const [evtRes, regsRes, volsRes] = await Promise.allSettled([
         getEventById(eventId),
         listRegistrationsForEvent(eventId),
-        listVolunteersForEvent(eventId),
+        isOwnerOrExec ? listVolunteersForEvent(eventId) : Promise.resolve(null),
       ]);
       if (evtRes.status === 'fulfilled') setEvent(evtRes.value);
       if (regsRes.status === 'fulfilled') setRegistrations(regsRes.value);
-      if (volsRes.status === 'fulfilled') setVolunteers(volsRes.value);
+      if (volsRes.status === 'fulfilled' && volsRes.value !== null) {
+        setVolunteers(volsRes.value);
+      }
       if (evtRes.status === 'rejected') {
         console.error('Refresh event error:', evtRes.reason);
       } else if (regsRes.status === 'rejected') {
@@ -140,9 +151,10 @@ function ManageEventContent() {
     } finally {
       setRefreshing(false);
     }
-  }, [eventId]);
+  }, [eventId, isOwnerOrExec]);
 
   const openEditModal = () => {
+    if (!isOwnerOrExec) return;
     setSaveNotice('');
     setEditOpen(true);
   };
@@ -180,7 +192,7 @@ function ManageEventContent() {
 
   const handleAddVolunteer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!event || !newVolunteerEmail.trim()) return;
+    if (!event || !isOwnerOrExec || !newVolunteerEmail.trim()) return;
     const targetEmail = newVolunteerEmail.trim().toLowerCase();
     setAddingVol(true);
     setVolunteerNotice('');
@@ -236,7 +248,7 @@ function ManageEventContent() {
   };
 
   const handleRemoveVolunteer = async (email: string) => {
-    if (!event) return;
+    if (!event || !isOwnerOrExec) return;
     await removeVolunteerFromEvent(event.id, email);
     if (!isFirebaseConfigured) {
       setVolunteers((prev) => prev.filter((v) => v.email !== email));
@@ -315,23 +327,27 @@ function ManageEventContent() {
           <span>Back to dashboard</span>
         </Link>
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={openEditModal}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Edit event</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => exportAttendeesCsv(event.title, registrations)}
-            disabled={registrations.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Export CSV</span>
-          </button>
+          {isOwnerOrExec && (
+            <>
+              <button
+                type="button"
+                onClick={openEditModal}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Edit event</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportAttendeesCsv(event.title, registrations)}
+                disabled={registrations.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Export CSV</span>
+              </button>
+            </>
+          )}
           <Link
             href={`/checkin?eventId=${event.id}`}
             className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
@@ -617,76 +633,93 @@ function ManageEventContent() {
         </section>
 
         {/* Volunteer Access Control */}
-        <aside className="h-fit rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-          <div className="flex items-center gap-2">
-            <UserPlus className="h-5 w-5 text-teal-600" aria-hidden="true" />
-            <h2 className="text-lg font-bold text-slate-900">Volunteer Access</h2>
-          </div>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600">
-            Add volunteers by email. Anyone listed here can sign in and scan QR tickets to check
-            attendees into this event.
-          </p>
-
-          <form onSubmit={handleAddVolunteer} className="mt-4 flex gap-2">
-            <label htmlFor="volunteer-email" className="sr-only">
-              Volunteer email
-            </label>
-            <input
-              id="volunteer-email"
-              type="email"
-              required
-              value={newVolunteerEmail}
-              onChange={(e) => setNewVolunteerEmail(e.target.value)}
-              placeholder="volunteer@department.edu"
-              className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={addingVol}
-              className="shrink-0 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
-            >
-              {addingVol ? 'Adding...' : 'Add'}
-            </button>
-          </form>
-
-          {volunteerNotice && (
-            <p
-              role="status"
-              className="mt-3 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] font-medium text-teal-900"
-            >
-              {volunteerNotice}
+        {isOwnerOrExec ? (
+          <aside className="h-fit rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex items-center gap-2">
+              <UserPlus className="h-5 w-5 text-teal-600" aria-hidden="true" />
+              <h2 className="text-lg font-bold text-slate-900">Volunteer Access</h2>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+              Add volunteers by email. Anyone listed here can sign in and scan QR tickets to check
+              attendees into this event.
             </p>
-          )}
 
-          <ul className="mt-4 space-y-2">
-            {volunteers.length === 0 ? (
-              <li className="rounded-xl bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
-                No volunteers assigned yet.
-              </li>
-            ) : (
-              volunteers.map(({ email }) => (
-                <li
-                  key={email}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
-                >
-                  <span className="truncate font-medium text-slate-800">{email}</span>
-                  <button
-                    type="button"
-                    onClick={() => void handleRemoveVolunteer(email)}
-                    aria-label={`Remove volunteer ${email}`}
-                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </li>
-              ))
+            <form onSubmit={handleAddVolunteer} className="mt-4 flex gap-2">
+              <label htmlFor="volunteer-email" className="sr-only">
+                Volunteer email
+              </label>
+              <input
+                id="volunteer-email"
+                type="email"
+                required
+                value={newVolunteerEmail}
+                onChange={(e) => setNewVolunteerEmail(e.target.value)}
+                placeholder="volunteer@department.edu"
+                className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={addingVol}
+                className="shrink-0 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                {addingVol ? 'Adding...' : 'Add'}
+              </button>
+            </form>
+
+            {volunteerNotice && (
+              <p
+                role="status"
+                className="mt-3 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] font-medium text-teal-900"
+              >
+                {volunteerNotice}
+              </p>
             )}
-          </ul>
-        </aside>
+
+            <ul className="mt-4 space-y-2">
+              {volunteers.length === 0 ? (
+                <li className="rounded-xl bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
+                  No volunteers assigned yet.
+                </li>
+              ) : (
+                volunteers.map(({ email }) => (
+                  <li
+                    key={email}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                  >
+                    <span className="truncate font-medium text-slate-800">{email}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveVolunteer(email)}
+                      aria-label={`Remove volunteer ${email}`}
+                      className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
+          </aside>
+        ) : (
+          <aside className="h-fit rounded-3xl border border-indigo-200 bg-indigo-50/70 p-6 shadow-sm">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-indigo-700" aria-hidden="true" />
+              <h2 className="text-lg font-bold text-indigo-950">Volunteer Access</h2>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-indigo-900">
+              You have check-in access for this event. You can scan QR tickets and check attendees
+              in manually.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-indigo-800">
+              Editing event details, deleting the event, exporting attendee lists, and managing
+              volunteers are reserved for the event host.
+            </p>
+          </aside>
+        )}
       </div>
 
       {/* Edit Event Modal */}
-      {editOpen && (
+      {isOwnerOrExec && editOpen && (
         <EditEventModal
           event={event}
           registeredCount={registrations.length}
