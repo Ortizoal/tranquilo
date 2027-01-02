@@ -59,6 +59,19 @@ export function getShareableUrl(slug: string): string {
   return `${base.replace(/\/$/, '')}/e/${slug}`;
 }
 
+export function getNextCloneDate(sourceDate: string, now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const formatLocal = (d: Date) =>
+    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  const todayStr = formatLocal(now);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(sourceDate) && sourceDate > todayStr) {
+    return sourceDate;
+  }
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return formatLocal(tomorrow);
+}
+
 export const COVER_THEMES = [
   { id: 'teal', label: 'Calm Teal', value: 'from-teal-600 via-emerald-600 to-cyan-700' },
   { id: 'indigo', label: 'Deep Indigo', value: 'from-indigo-600 via-blue-600 to-violet-700' },

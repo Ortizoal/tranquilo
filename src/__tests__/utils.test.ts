@@ -6,6 +6,7 @@ import {
   formatEventDate,
   formatTime,
   exportAttendeesCsv,
+  getNextCloneDate,
   COVER_THEMES,
 } from '@/lib/utils';
 
@@ -136,5 +137,16 @@ describe('exportAttendeesCsv', () => {
     expect(lines[2]).toBe(
       '"Kwame Boateng","kwame@student.edu","","","TRQ-5N7R-4W2Q","No","","","2027-03-02T08:00:00.000Z"'
     );
+  });
+});
+
+describe('getNextCloneDate', () => {
+  it('keeps future dates and bumps today, past, or empty dates to tomorrow', () => {
+    const now = new Date(2027, 0, 2, 9, 0); // Jan 2, 2027
+    expect(getNextCloneDate('2027-02-15', now)).toBe('2027-02-15');
+    expect(getNextCloneDate('2027-01-02', now)).toBe('2027-01-03');
+    expect(getNextCloneDate('2026-12-20', now)).toBe('2027-01-03');
+    expect(getNextCloneDate('', now)).toBe('2027-01-03');
+    expect(getNextCloneDate('invalid', now)).toBe('2027-01-03');
   });
 });

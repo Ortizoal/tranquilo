@@ -13,6 +13,7 @@ import {
   Pencil,
   ShieldCheck,
   Mail,
+  CopyPlus,
 } from 'lucide-react';
 import {
   addVolunteerToEvent,
@@ -337,6 +338,13 @@ function ManageEventContent() {
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Edit event</span>
               </button>
+              <Link
+                href={`/dashboard?clone=${encodeURIComponent(event.id)}`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Host again</span>
+              </Link>
               <button
                 type="button"
                 onClick={() => setBlastOpen(true)}

@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, Suspense } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   Plus,
   QrCode,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   X,
   ImagePlus,
+  CopyPlus,
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { ShareEventActions } from '@/components/ShareEventActions';
@@ -24,10 +26,14 @@ import {
   compressImageToDataUrl,
   formatEventDate,
   formatTime,
+  getNextCloneDate,
   slugify,
 } from '@/lib/utils';
 
-export default function DashboardPage() {
+function DashboardContent() {
+  const searchParams = useSearchParams();
+  const cloneIdParam = searchParams.get('clone');
+  const handledCloneRef = useRef<string | null>(null);
   const { user, emailVerified, loading: authLoading, isDemoMode, signInAsDemo } = useAuth();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -36,6 +42,7 @@ export default function DashboardPage() {
   const [creating, setCreating] = useState(false);
 
   // Create event form state
+  const [clonedFromTitle, setClonedFromTitle] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [customSlug, setCustomSlug] = useState('');
   const [description, setDescription] = useState('');
@@ -99,6 +106,67 @@ export default function DashboardPage() {
 
   const totalRegistered = events.reduce((sum, e) => sum + e.registeredCount, 0);
   const totalCheckedIn = events.reduce((sum, e) => sum + e.checkedInCount, 0);
+
+  const openFreshModal = useCallback(() => {
+    setClonedFromTitle(null);
+    setTitle('');
+    setCustomSlug('');
+    setDescription('');
+    setCategory('Workshop');
+    setDate(getNextCloneDate(''));
+    setStartTime('10:00');
+    setEndTime('12:00');
+    setVenue('');
+    setDepartment('Computer Science');
+    setCapacity(100);
+    setCoverColor(COVER_THEMES[0].value);
+    setFlyerUrl('');
+    setFlyerError('');
+    setVolunteerEmailsInput('');
+    dialogRef.current?.showModal();
+  }, []);
+
+  const openCloneModal = useCallback(
+    (evt: TranquiloEvent) => {
+      if (!isDemoMode && !emailVerified) {
+        alert('Please verify your email address before hosting an event.');
+        return;
+      }
+      setClonedFromTitle(evt.title);
+      setTitle(evt.title);
+      setCustomSlug('');
+      setDescription(evt.description);
+      setCategory(evt.category);
+      setDate(getNextCloneDate(evt.date));
+      setStartTime(evt.startTime);
+      setEndTime(evt.endTime);
+      setVenue(evt.venue);
+      setDepartment(evt.department);
+      setCapacity(evt.capacity);
+      setCoverColor(evt.coverColor);
+      setFlyerUrl(evt.flyerUrl || '');
+      setFlyerError('');
+      setVolunteerEmailsInput('');
+      dialogRef.current?.showModal();
+    },
+    [emailVerified, isDemoMode]
+  );
+
+  // Support /dashboard?clone=<eventId> links from the Manage Event page
+  useEffect(() => {
+    if (!cloneIdParam || loading || authLoading || !user) return;
+    if (handledCloneRef.current === cloneIdParam) return;
+    const target = events.find(
+      (evt) =>
+        evt.id === cloneIdParam && (user.uid === evt.organizerId || user.role === 'executive')
+    );
+    if (!target) return;
+    handledCloneRef.current = cloneIdParam;
+    queueMicrotask(() => {
+      openCloneModal(target);
+      window.history.replaceState(null, '', '/dashboard');
+    });
+  }, [authLoading, cloneIdParam, events, loading, openCloneModal, user]);
 
   const handleFlyerChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setFlyerError('');
@@ -185,6 +253,7 @@ export default function DashboardPage() {
         );
       }
 
+      setClonedFromTitle(null);
       setTitle('');
       setCustomSlug('');
       setDescription('');
@@ -254,7 +323,7 @@ export default function DashboardPage() {
           <button
             type="button"
             disabled={!isDemoMode && !emailVerified}
-            onClick={() => dialogRef.current?.showModal()}
+            onClick={openFreshModal}
             title={!isDemoMode && !emailVerified ? 'Verify your email address first to host events' : undefined}
             className="inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -305,7 +374,7 @@ export default function DashboardPage() {
             <button
               type="button"
               disabled={!isDemoMode && !emailVerified}
-              onClick={() => dialogRef.current?.showModal()}
+              onClick={openFreshModal}
               title={!isDemoMode && !emailVerified ? 'Verify your email address first to host events' : undefined}
               className="mt-5 inline-flex items-center gap-2 rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
@@ -402,14 +471,30 @@ export default function DashboardPage() {
                     )}
                   </Link>
                   {canManage && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(evt)}
-                      aria-label={`Delete ${evt.title}`}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={!isDemoMode && !emailVerified}
+                        onClick={() => openCloneModal(evt)}
+                        title={
+                          !isDemoMode && !emailVerified
+                            ? 'Verify your email address first to host events'
+                            : `Host "${evt.title}" again`
+                        }
+                        aria-label={`Host ${evt.title} again`}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:border-teal-300 hover:bg-teal-50 hover:text-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <CopyPlus className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(evt)}
+                        aria-label={`Delete ${evt.title}`}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </>
                   )}
                 </div>
               </article>
@@ -421,12 +506,13 @@ export default function DashboardPage() {
       {/* Native <dialog> Create Event Modal */}
       <dialog
         ref={dialogRef}
+        onClose={() => setClonedFromTitle(null)}
         aria-labelledby="create-event-title"
         className="m-auto w-full max-w-2xl rounded-3xl border border-slate-200 bg-white p-0 shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           <h2 id="create-event-title" className="text-xl font-bold text-slate-900">
-            Host a new event
+            {clonedFromTitle ? 'Host again' : 'Host a new event'}
           </h2>
           <button
             type="button"
@@ -439,6 +525,16 @@ export default function DashboardPage() {
         </div>
 
         <form onSubmit={handleCreate} className="max-h-[75dvh] space-y-4 overflow-y-auto p-6">
+          {clonedFromTitle && (
+            <div className="flex items-start gap-2.5 rounded-2xl border border-teal-200 bg-teal-50 px-4 py-3 text-xs text-teal-900">
+              <CopyPlus className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
+              <p>
+                Copied details from <strong>{clonedFromTitle}</strong> (including flyer, venue, and
+                description). Update the date, title, or custom link before publishing — volunteers
+                are not copied automatically.
+              </p>
+            </div>
+          )}
           <div>
             <label htmlFor="evt-title" className="block text-sm font-medium text-slate-700">
               Event title
@@ -720,5 +816,19 @@ export default function DashboardPage() {
         </form>
       </dialog>
     </div>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+          <div className="h-96 animate-pulse rounded-3xl border border-slate-200 bg-white" />
+        </div>
+      }
+    >
+      <DashboardContent />
+    </Suspense>
   );
 }
