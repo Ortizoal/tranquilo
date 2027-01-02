@@ -12,7 +12,6 @@ import {
   Users,
   ArrowRight,
   QrCode,
-  Sparkles,
 } from 'lucide-react';
 import { listPublishedEvents } from '@/lib/store';
 import type { TranquiloEvent } from '@/types';
@@ -67,8 +66,7 @@ export default function HomePage() {
       {/* Hero */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-teal-950 to-emerald-950 px-6 py-12 text-white shadow-sm sm:px-12 sm:py-16">
         <div className="relative z-10 max-w-2xl">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-teal-200 ring-1 ring-inset ring-white/20">
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-teal-200 ring-1 ring-inset ring-white/20">
             Built for your department
           </span>
           <h1 className="mt-4 text-3xl font-bold tracking-tight sm:text-5xl">
