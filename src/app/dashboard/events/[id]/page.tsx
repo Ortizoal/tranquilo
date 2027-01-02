@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useMemo, Suspense } from 'react';
+import React, { useEffect, useState, useCallback, Suspense } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -12,9 +12,7 @@ import {
   UserPlus,
   X,
   CheckCircle2,
-  Search,
   Pencil,
-  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import {
@@ -27,9 +25,11 @@ import {
   subscribeToEvent,
   subscribeToRegistrationsForEvent,
   subscribeToVolunteersForEvent,
+  type CheckInResult,
 } from '@/lib/store';
 import { isFirebaseConfigured } from '@/lib/firebase';
 import { useAuth } from '@/components/AuthProvider';
+import { AttendeeRoster } from '@/components/AttendeeRoster';
 import { EditEventModal } from '@/components/EditEventModal';
 import type { EventVolunteer, Registration, TranquiloEvent } from '@/types';
 import {
@@ -50,7 +50,6 @@ function ManageEventContent() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [search, setSearch] = useState('');
   const [newVolunteerEmail, setNewVolunteerEmail] = useState('');
   const [addingVol, setAddingVol] = useState(false);
   const [volunteerNotice, setVolunteerNotice] = useState('');
@@ -165,19 +164,6 @@ function ManageEventContent() {
     setTimeout(() => setSaveNotice(''), 3500);
   };
 
-  const filteredRegs = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return registrations;
-    return registrations.filter(
-      (r) =>
-        r.attendeeName.toLowerCase().includes(q) ||
-        r.attendeeEmail.toLowerCase().includes(q) ||
-        r.ticketCode.toLowerCase().includes(q) ||
-        (r.contact || '').toLowerCase().includes(q) ||
-        (r.program || '').toLowerCase().includes(q)
-    );
-  }, [registrations, search]);
-
   const handleCopy = async () => {
     if (!event) return;
     const url = getShareableUrl(event.slug);
@@ -255,8 +241,17 @@ function ManageEventContent() {
     }
   };
 
-  const handleManualCheckIn = async (reg: Registration) => {
-    if (!event || reg.checkedIn) return;
+  const handleManualCheckIn = async (reg: Registration): Promise<CheckInResult> => {
+    if (!event) {
+      return { status: 'not_found', message: 'Event is not loaded yet.' };
+    }
+    if (reg.checkedIn) {
+      return {
+        status: 'already_checked_in',
+        message: `${reg.attendeeName} was already checked in.`,
+        registration: reg,
+      };
+    }
     const res = await checkInByTicketCode({
       rawCode: reg.ticketCode,
       checkedInBy: user?.email || 'executive@department.edu',
@@ -266,6 +261,7 @@ function ManageEventContent() {
     if (res.status === 'success' && !isFirebaseConfigured) {
       await handleManualRefresh();
     }
+    return res;
   };
 
   if (isFirebaseConfigured && !authLoading && !user) {
@@ -317,7 +313,7 @@ function ManageEventContent() {
   const shareUrl = getShareableUrl(event.slug);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl px-4 pb-24 pt-8 sm:px-6 lg:px-8 lg:pb-8">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <Link
           href="/dashboard"
@@ -461,176 +457,15 @@ function ManageEventContent() {
 
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_340px]">
         {/* Attendee Roster */}
-        <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col gap-3 border-b border-slate-200 p-5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-lg font-bold text-slate-900">
-                Attendees ({filteredRegs.length})
-              </h2>
-              {isFirebaseConfigured && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                  Live
-                </span>
-              )}
-              <button
-                type="button"
-                onClick={() => void handleManualRefresh()}
-                disabled={refreshing}
-                aria-label="Refresh attendees"
-                title="Refresh attendees"
-                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-teal-700 disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
-            </div>
-            <div className="relative w-full sm:w-64">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                aria-hidden="true"
-              />
-              <label htmlFor="attendee-search" className="sr-only">
-                Search attendees
-              </label>
-              <input
-                id="attendee-search"
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Name, email, contact, program, or code..."
-                className="w-full rounded-xl border border-slate-300 py-2 pl-9 pr-3 text-xs text-slate-900 focus:border-teal-600 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {filteredRegs.length === 0 ? (
-            <div className="px-6 py-12 text-center text-sm text-slate-500">
-              No registrations match your filter yet. Share the link above to invite attendees.
-            </div>
-          ) : (
-            <>
-              {/* Mobile Card View */}
-              <ul className="divide-y divide-slate-100 md:hidden">
-                {filteredRegs.map((reg) => (
-                  <li key={reg.id} className="space-y-3 p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-900">
-                          {reg.attendeeName}
-                        </p>
-                        <p className="truncate text-xs text-slate-500">{reg.attendeeEmail}</p>
-                      </div>
-                      {reg.checkedIn ? (
-                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          Checked in
-                        </span>
-                      ) : (
-                        <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                          Pending
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-                      {reg.program && (
-                        <span className="rounded-md bg-teal-50 px-2 py-0.5 font-semibold text-teal-800">
-                          {reg.program}
-                        </span>
-                      )}
-                      {reg.contact && <span className="text-slate-600">{reg.contact}</span>}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-3 pt-1">
-                      <span className="whitespace-nowrap rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs font-semibold text-slate-800">
-                        {reg.ticketCode}
-                      </span>
-                      {reg.checkedIn ? (
-                        <span className="truncate text-xs text-slate-400">
-                          {reg.checkedInBy ? `by ${reg.checkedInBy.split('@')[0]}` : 'Done'}
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => void handleManualCheckIn(reg)}
-                          className="shrink-0 whitespace-nowrap rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800"
-                        >
-                          Check in
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-
-              {/* Desktop Table View */}
-              <div className="table-wrapper hidden md:block">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead className="sticky top-0 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-5 py-3">Attendee</th>
-                      <th className="px-5 py-3">Contact &amp; Program</th>
-                      <th className="whitespace-nowrap px-5 py-3">Ticket Code</th>
-                      <th className="whitespace-nowrap px-5 py-3">Status</th>
-                      <th className="whitespace-nowrap px-5 py-3 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredRegs.map((reg) => (
-                      <tr key={reg.id} className="hover:bg-slate-50/70">
-                        <td className="px-5 py-3.5">
-                          <p className="font-semibold text-slate-900">{reg.attendeeName}</p>
-                          <p className="text-xs text-slate-500">{reg.attendeeEmail}</p>
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <p className="text-xs font-semibold text-teal-800">
-                            {reg.program || '—'}
-                          </p>
-                          <p className="whitespace-nowrap text-xs text-slate-500">
-                            {reg.contact || '—'}
-                          </p>
-                        </td>
-                        <td className="whitespace-nowrap px-5 py-3.5 font-mono text-xs font-semibold text-slate-700">
-                          {reg.ticketCode}
-                        </td>
-                        <td className="whitespace-nowrap px-5 py-3.5">
-                          {reg.checkedIn ? (
-                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
-                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              Checked in
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                              Pending
-                            </span>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                          {reg.checkedIn ? (
-                            <span className="text-xs text-slate-400">
-                              {reg.checkedInBy ? `by ${reg.checkedInBy.split('@')[0]}` : 'Done'}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void handleManualCheckIn(reg)}
-                              className="whitespace-nowrap rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800"
-                            >
-                              Check in
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </section>
+        <AttendeeRoster
+          eventId={event.id}
+          eventTitle={event.title}
+          registrations={registrations}
+          isLive={isFirebaseConfigured}
+          refreshing={refreshing}
+          onRefresh={handleManualRefresh}
+          onCheckIn={handleManualCheckIn}
+        />
 
         {/* Volunteer Access Control */}
         {isOwnerOrExec ? (
@@ -730,6 +565,16 @@ function ManageEventContent() {
           }}
         />
       )}
+
+      {/* Floating thumb-friendly QR scanner shortcut on mobile */}
+      <Link
+        href={`/checkin?eventId=${event.id}`}
+        aria-label="Scan QR ticket"
+        className="no-print fixed bottom-5 right-5 z-30 inline-flex items-center gap-2 rounded-full bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-900/25 ring-1 ring-white/20 transition hover:bg-teal-800 active:scale-95 lg:hidden"
+      >
+        <QrCode className="h-4 w-4" aria-hidden="true" />
+        <span>Scan QR</span>
+      </Link>
     </div>
   );
 }
