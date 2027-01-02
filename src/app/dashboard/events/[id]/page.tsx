@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Mail,
   CopyPlus,
+  FileText,
 } from 'lucide-react';
 import {
   addVolunteerToEvent,
@@ -353,6 +354,13 @@ function ManageEventContent() {
                 <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Email attendees</span>
               </button>
+              <Link
+                href={`/dashboard/events/${encodeURIComponent(event.id)}/report`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Report</span>
+              </Link>
               <button
                 type="button"
                 onClick={() => exportAttendeesCsv(event.title, registrations)}
