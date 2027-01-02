@@ -317,7 +317,7 @@ function ManageEventContent() {
   const shareUrl = getShareableUrl(event.slug);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 pb-24 pt-8 sm:px-6 lg:px-8 lg:pb-8">
+    <div className="mx-auto max-w-7xl px-4 pb-24 pt-8 sm:px-6 lg:px-8">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <Link
           href="/dashboard"
@@ -356,13 +356,6 @@ function ManageEventContent() {
               </button>
             </>
           )}
-          <Link
-            href={`/checkin?eventId=${event.id}`}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
-          >
-            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Launch QR Scanner</span>
-          </Link>
         </div>
       </div>
 
@@ -574,14 +567,14 @@ function ManageEventContent() {
         />
       )}
 
-      {/* Floating thumb-friendly QR scanner shortcut on mobile */}
+      {/* Floating Scan QR Ticket button */}
       <Link
         href={`/checkin?eventId=${event.id}`}
         aria-label="Scan QR ticket"
-        className="no-print fixed bottom-5 right-5 z-30 inline-flex items-center gap-2 rounded-full bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-900/25 ring-1 ring-white/20 transition hover:bg-teal-800 active:scale-95 lg:hidden"
+        className="no-print fixed bottom-5 right-5 z-30 inline-flex items-center gap-2 rounded-full bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-900/25 ring-1 ring-white/20 transition hover:bg-teal-800 active:scale-95"
       >
         <QrCode className="h-4 w-4" aria-hidden="true" />
-        <span>Scan QR</span>
+        <span>Scan QR Ticket</span>
       </Link>
     </div>
   );

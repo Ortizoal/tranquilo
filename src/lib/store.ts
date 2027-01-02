@@ -864,24 +864,32 @@ export interface CheckInResult {
   registration?: Registration;
 }
 
-export async function checkInByTicketCode(params: {
-  rawCode: string;
-  checkedInBy: string;
-  checkedInByUid?: string;
-  expectedEventId?: string;
-  allowedEventIds?: string[];
-}): Promise<CheckInResult> {
-  // Support scanning either plain ticket code OR JSON payload embedded in QR
-  let ticketCode = params.rawCode.trim().toUpperCase();
+export interface TicketLookupResult {
+  status: 'ready' | 'already_checked_in' | 'not_found' | 'wrong_event';
+  message: string;
+  ticketCode?: string;
+  registration?: Registration;
+}
+
+function parseRawTicketCode(rawCode: string): string {
+  let ticketCode = rawCode.trim().toUpperCase();
   try {
-    const parsed = JSON.parse(params.rawCode);
+    const parsed = JSON.parse(rawCode);
     if (parsed && typeof parsed.ticketCode === 'string') {
       ticketCode = parsed.ticketCode.trim().toUpperCase();
     }
   } catch {
     // Plain ticket code string — keep as-is
   }
+  return ticketCode;
+}
 
+export async function lookupTicketByCode(params: {
+  rawCode: string;
+  expectedEventId?: string;
+  allowedEventIds?: string[];
+}): Promise<TicketLookupResult> {
+  const ticketCode = parseRawTicketCode(params.rawCode);
   if (!ticketCode) {
     return { status: 'not_found', message: 'Empty or unreadable ticket code.' };
   }
@@ -916,6 +924,7 @@ export async function checkInByTicketCode(params: {
     } else {
       return {
         status: 'not_found',
+        ticketCode,
         message: 'No hosted or assigned events available for check-in. Verify your email or select an event first.',
       };
     }
@@ -927,6 +936,7 @@ export async function checkInByTicketCode(params: {
   if (!registration) {
     return {
       status: 'not_found',
+      ticketCode,
       message: `No registration found for code ${ticketCode}.`,
     };
   }
@@ -934,6 +944,7 @@ export async function checkInByTicketCode(params: {
   if (params.expectedEventId && registration.eventId !== params.expectedEventId) {
     return {
       status: 'wrong_event',
+      ticketCode,
       message: `This ticket is for "${registration.eventTitle}", not the selected event.`,
       registration,
     };
@@ -942,10 +953,39 @@ export async function checkInByTicketCode(params: {
   if (registration.checkedIn) {
     return {
       status: 'already_checked_in',
+      ticketCode,
       message: `${registration.attendeeName} was already checked in.`,
       registration,
     };
   }
+
+  return {
+    status: 'ready',
+    ticketCode,
+    message: `Ticket verified for ${registration.attendeeName}. Confirm to complete check-in.`,
+    registration,
+  };
+}
+
+export async function checkInByTicketCode(params: {
+  rawCode: string;
+  checkedInBy: string;
+  checkedInByUid?: string;
+  expectedEventId?: string;
+  allowedEventIds?: string[];
+}): Promise<CheckInResult> {
+  const lookup = await lookupTicketByCode(params);
+  if (lookup.status !== 'ready' || !lookup.registration) {
+    return {
+      status: lookup.status === 'ready' ? 'not_found' : lookup.status,
+      message: lookup.message,
+      ...(lookup.registration ? { registration: lookup.registration } : {}),
+    };
+  }
+
+  const registration = lookup.registration;
+  const ticketCode = lookup.ticketCode || registration.ticketCode;
+  const db = getFirebaseDb();
 
   const now = new Date().toISOString();
   const checkedInBy = params.checkedInBy.trim().toLowerCase();

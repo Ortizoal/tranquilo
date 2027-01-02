@@ -11,6 +11,7 @@ import {
   deleteEvent,
   getEventById,
   registerForEvent,
+  lookupTicketByCode,
   checkInByTicketCode,
   listRegistrationsForEvent,
   removeRegistration,
@@ -338,5 +339,67 @@ describe('store demo-mode event, registration, and check-in flows', () => {
     expect(fourth.slug).toMatch(/^tech-girls-2027-[a-z0-9]{4}$/);
     expect(custom.slug).toBe('atu-tech-girls');
     expect(punctuationCustom.slug).toBe('data-summit');
+  });
+
+  it('looks up tickets read-only for Review First mode without checking attendees in', async () => {
+    const evt = await createEvent({
+      title: 'Cyber Lab',
+      description: 'Hands-on session',
+      category: 'Workshop',
+      date: '2027-06-10',
+      startTime: '10:00',
+      endTime: '12:00',
+      venue: 'Lab 2',
+      department: 'Cybersecurity',
+      capacity: 50,
+      coverColor: COVER_THEMES[0].value,
+      flyerUrl: 'https://example.com/flyer.jpg',
+      status: 'published',
+      organizerId: 'owner_uid',
+      organizerName: 'Owner',
+      organizerEmail: 'owner@example.edu',
+      volunteerEmails: [],
+    });
+
+    const reg = await registerForEvent({
+      event: evt,
+      attendeeName: 'Abena Osei',
+      attendeeEmail: 'abena@example.edu',
+      contact: '0240000000',
+      program: 'Cybersecurity',
+    });
+
+    const ready = await lookupTicketByCode({
+      rawCode: JSON.stringify({ ticketCode: reg.ticketCode.toLowerCase() }),
+      expectedEventId: evt.id,
+    });
+    expect(ready.status).toBe('ready');
+    expect(ready.registration?.attendeeName).toBe('Abena Osei');
+
+    // Confirm lookup did not mutate check-in state
+    const afterLookup = await listRegistrationsForEvent(evt.id);
+    expect(afterLookup.find((r) => r.id === reg.id)?.checkedIn).toBe(false);
+    expect((await getEventById(evt.id))?.checkedInCount).toBe(0);
+
+    const wrongEvent = await lookupTicketByCode({
+      rawCode: reg.ticketCode,
+      expectedEventId: 'evt_other',
+    });
+    expect(wrongEvent.status).toBe('wrong_event');
+
+    const notFound = await lookupTicketByCode({ rawCode: 'TRQ-XXXX-YYYY' });
+    expect(notFound.status).toBe('not_found');
+
+    await checkInByTicketCode({
+      rawCode: reg.ticketCode,
+      checkedInBy: 'vol@example.edu',
+      expectedEventId: evt.id,
+    });
+
+    const already = await lookupTicketByCode({
+      rawCode: reg.ticketCode,
+      expectedEventId: evt.id,
+    });
+    expect(already.status).toBe('already_checked_in');
   });
 });

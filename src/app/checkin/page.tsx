@@ -9,6 +9,9 @@ import {
   XCircle,
   QrCode,
   ShieldCheck,
+  UserCheck,
+  Zap,
+  Eye,
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { QRScanner } from '@/components/QRScanner';
@@ -16,9 +19,10 @@ import {
   checkInByTicketCode,
   listManagedEvents,
   listPublishedEvents,
+  lookupTicketByCode,
   type CheckInResult,
 } from '@/lib/store';
-import type { TranquiloEvent } from '@/types';
+import type { Registration, TranquiloEvent } from '@/types';
 
 function CheckInContent() {
   const searchParams = useSearchParams();
@@ -28,6 +32,8 @@ function CheckInContent() {
   const [events, setEvents] = useState<TranquiloEvent[]>([]);
   const [selectedEventId, setSelectedEventId] = useState<string>(initialEventId);
   const [lastResult, setLastResult] = useState<CheckInResult | null>(null);
+  const [pendingReview, setPendingReview] = useState<Registration | null>(null);
+  const [reviewFirst, setReviewFirst] = useState(false);
   const [history, setHistory] = useState<Array<CheckInResult & { time: string }>>([]);
   const [processing, setProcessing] = useState(false);
   const processingRef = useRef(false);
@@ -47,38 +53,72 @@ function CheckInContent() {
     void load();
   }, [user, isDemoMode, selectedEventId]);
 
+  const recordHistory = useCallback((result: CheckInResult) => {
+    const nowStr = new Date().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    setHistory((prev) => {
+      const last = prev[0];
+      const sameCode =
+        last?.registration?.ticketCode &&
+        result.registration?.ticketCode &&
+        last.registration.ticketCode === result.registration.ticketCode;
+      // Don't spam Recent Scans with back-to-back duplicate entries for the same ticket
+      if (sameCode && (result.status === 'already_checked_in' || last.status === result.status)) {
+        return prev;
+      }
+      return [{ ...result, time: nowStr }, ...prev.slice(0, 9)];
+    });
+  }, []);
+
+  const commitCheckIn = useCallback(
+    async (rawCode: string) => {
+      const result = await checkInByTicketCode({
+        rawCode,
+        checkedInBy: user?.email || 'volunteer@department.edu',
+        checkedInByUid: user?.uid,
+        expectedEventId: selectedEventId || undefined,
+        allowedEventIds: events.map((e) => e.id),
+      });
+      setLastResult(result);
+      setPendingReview(null);
+      recordHistory(result);
+    },
+    [events, recordHistory, selectedEventId, user]
+  );
+
   const handleScan = useCallback(
     async (rawCode: string) => {
-      if (processingRef.current) return;
+      if (processingRef.current || pendingReview) return;
       processingRef.current = true;
       setProcessing(true);
       try {
-        const result = await checkInByTicketCode({
-          rawCode,
-          checkedInBy: user?.email || 'volunteer@department.edu',
-          checkedInByUid: user?.uid,
-          expectedEventId: selectedEventId || undefined,
-          allowedEventIds: events.map((e) => e.id),
-        });
-        setLastResult(result);
-        const nowStr = new Date().toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        });
-        setHistory((prev) => {
-          const last = prev[0];
-          const sameCode =
-            last?.registration?.ticketCode &&
-            result.registration?.ticketCode &&
-            last.registration.ticketCode === result.registration.ticketCode;
-          // Don't spam Recent Scans with back-to-back duplicate entries for the same ticket
-          if (sameCode && (result.status === 'already_checked_in' || last.status === result.status)) {
-            return prev;
+        if (reviewFirst) {
+          const lookup = await lookupTicketByCode({
+            rawCode,
+            expectedEventId: selectedEventId || undefined,
+            allowedEventIds: events.map((e) => e.id),
+          });
+          if (lookup.status === 'ready' && lookup.registration) {
+            setPendingReview(lookup.registration);
+            setLastResult(null);
+            return;
           }
-          return [{ ...result, time: nowStr }, ...prev.slice(0, 9)];
-        });
+          const result: CheckInResult = {
+            status: lookup.status === 'ready' ? 'not_found' : lookup.status,
+            message: lookup.message,
+            ...(lookup.registration ? { registration: lookup.registration } : {}),
+          };
+          setPendingReview(null);
+          setLastResult(result);
+          recordHistory(result);
+          return;
+        }
+        await commitCheckIn(rawCode);
       } catch (err) {
+        setPendingReview(null);
         setLastResult({
           status: 'not_found',
           message: err instanceof Error ? err.message : 'Check-in failed. Please try again.',
@@ -88,8 +128,26 @@ function CheckInContent() {
         setProcessing(false);
       }
     },
-    [events, selectedEventId, user]
+    [commitCheckIn, events, pendingReview, recordHistory, reviewFirst, selectedEventId]
   );
+
+  const handleConfirmReview = async () => {
+    if (!pendingReview || processingRef.current) return;
+    processingRef.current = true;
+    setProcessing(true);
+    try {
+      await commitCheckIn(pendingReview.ticketCode);
+    } catch (err) {
+      setPendingReview(null);
+      setLastResult({
+        status: 'not_found',
+        message: err instanceof Error ? err.message : 'Check-in failed. Please try again.',
+      });
+    } finally {
+      processingRef.current = false;
+      setProcessing(false);
+    }
+  };
 
   if (!user && !isDemoMode) {
     return (
@@ -153,7 +211,10 @@ function CheckInContent() {
           <select
             id="checkin-event"
             value={selectedEventId}
-            onChange={(e) => setSelectedEventId(e.target.value)}
+            onChange={(e) => {
+              setSelectedEventId(e.target.value);
+              setPendingReview(null);
+            }}
             className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
           >
             <option value="">All events (any ticket)</option>
@@ -164,6 +225,56 @@ function CheckInContent() {
               </option>
             ))}
           </select>
+        </div>
+      </div>
+
+      {/* Scan Mode Toggle */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div>
+          <p className="text-xs font-semibold text-slate-900">Check-in mode</p>
+          <p className="text-[11px] text-slate-500">
+            {reviewFirst
+              ? 'Pause after each scan so you can verify attendee details before confirming.'
+              : 'Automatically check attendees in immediately when their ticket is scanned.'}
+          </p>
+        </div>
+        <div
+          role="group"
+          aria-label="Check-in scan mode"
+          className="inline-flex rounded-xl bg-slate-100 p-1"
+        >
+          <button
+            type="button"
+            aria-pressed={!reviewFirst}
+            onClick={() => {
+              setReviewFirst(false);
+              setPendingReview(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              !reviewFirst
+                ? 'bg-white text-teal-800 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Instant</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={reviewFirst}
+            onClick={() => {
+              setReviewFirst(true);
+              setPendingReview(null);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              reviewFirst
+                ? 'bg-white text-teal-800 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Review First</span>
+          </button>
         </div>
       </div>
 
@@ -183,30 +294,85 @@ function CheckInContent() {
         </div>
       )}
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[1.2fr_0.9fr]">
-        <QRScanner onScan={(code) => void handleScan(code)} paused={processing} />
+      <div className="mt-6 grid gap-8 lg:grid-cols-[1.2fr_0.9fr]">
+        <QRScanner
+          onScan={(code) => void handleScan(code)}
+          paused={processing || Boolean(pendingReview)}
+          submitLabel={reviewFirst ? 'Look Up Ticket' : 'Check In'}
+        />
 
         <div className="space-y-5">
-          {/* Live Result Banner */}
+          {/* Live Result or Review Confirmation Card */}
           <div
             role="status"
             aria-live="polite"
             className={`rounded-2xl border p-5 shadow-sm transition ${
-              !lastResult
-                ? 'border-slate-200 bg-white text-slate-600'
-                : lastResult.status === 'success'
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
-                  : lastResult.status === 'already_checked_in'
-                    ? 'border-amber-300 bg-amber-50 text-amber-950'
-                    : 'border-rose-300 bg-rose-50 text-rose-950'
+              pendingReview
+                ? 'border-teal-300 bg-teal-50 text-teal-950'
+                : !lastResult
+                  ? 'border-slate-200 bg-white text-slate-600'
+                  : lastResult.status === 'success'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                    : lastResult.status === 'already_checked_in'
+                      ? 'border-amber-300 bg-amber-50 text-amber-950'
+                      : 'border-rose-300 bg-rose-50 text-rose-950'
             }`}
           >
-            {!lastResult ? (
+            {pendingReview ? (
+              <div>
+                <div className="flex items-center gap-2 text-teal-800">
+                  <UserCheck className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <p className="text-sm font-bold uppercase tracking-wide">
+                    Review Ticket Before Check-In
+                  </p>
+                </div>
+                <div className="mt-3 rounded-xl border border-teal-200 bg-white p-4 text-sm text-slate-800">
+                  <p className="text-lg font-bold text-slate-900">{pendingReview.attendeeName}</p>
+                  {pendingReview.program && (
+                    <p className="mt-1 inline-flex rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200">
+                      {pendingReview.program}
+                    </p>
+                  )}
+                  <p className="mt-2 text-xs text-slate-600">{pendingReview.attendeeEmail}</p>
+                  {pendingReview.contact && (
+                    <p className="mt-0.5 text-xs text-slate-600">{pendingReview.contact}</p>
+                  )}
+                  <p className="mt-2 font-mono text-xs font-semibold text-teal-800">
+                    {pendingReview.ticketCode}
+                    <span className="font-sans font-normal text-slate-500">
+                      {' · '}
+                      {pendingReview.eventTitle}
+                    </span>
+                  </p>
+                </div>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={processing}
+                    onClick={() => void handleConfirmReview()}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    <span>{processing ? 'Checking in...' : 'Confirm Check-In'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={processing}
+                    onClick={() => setPendingReview(null)}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : !lastResult ? (
               <div className="py-6 text-center">
                 <QrCode className="mx-auto h-9 w-9 text-slate-400" aria-hidden="true" />
                 <p className="mt-2 text-sm font-semibold text-slate-800">Ready to scan</p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Scan results will appear instantly here.
+                  {reviewFirst
+                    ? 'Scanned tickets will pause here for review before check-in.'
+                    : 'Scan results will appear instantly here.'}
                 </p>
               </div>
             ) : (

@@ -6,9 +6,10 @@ import { Camera, CameraOff, Keyboard, RefreshCw } from 'lucide-react';
 interface QRScannerProps {
   onScan: (decodedText: string) => void;
   paused?: boolean;
+  submitLabel?: string;
 }
 
-export function QRScanner({ onScan, paused = false }: QRScannerProps) {
+export function QRScanner({ onScan, paused = false, submitLabel = 'Check In' }: QRScannerProps) {
   const scannerRef = useRef<{
     stop: () => Promise<void>;
     clear: () => void;
@@ -177,10 +178,10 @@ export function QRScanner({ onScan, paused = false }: QRScannerProps) {
           />
           <button
             type="submit"
-            disabled={!manualCode.trim()}
+            disabled={!manualCode.trim() || paused}
             className="rounded-xl bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-50"
           >
-            Check In
+            {submitLabel}
           </button>
         </div>
       </form>
