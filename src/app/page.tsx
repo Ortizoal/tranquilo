@@ -13,7 +13,7 @@ import {
   ArrowRight,
   QrCode,
 } from 'lucide-react';
-import { listPublishedEvents, hasCheckInAccess } from '@/lib/store';
+import { listPublishedEvents, getUserEventAccess, type UserEventAccess } from '@/lib/store';
 import { useAuth } from '@/components/AuthProvider';
 import type { TranquiloEvent } from '@/types';
 import {
@@ -30,7 +30,9 @@ export default function HomePage() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('All');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [scanAccessForUid, setScanAccessForUid] = useState<string | null>(null);
+  const [accessState, setAccessState] = useState<{ uid: string; access: UserEventAccess } | null>(
+    null
+  );
 
   useEffect(() => {
     listPublishedEvents()
@@ -40,19 +42,22 @@ export default function HomePage() {
   }, []);
 
   const ownsLoadedEvent = Boolean(user && events.some((evt) => evt.organizerId === user.uid));
+  const access = user && accessState?.uid === user.uid ? accessState.access : null;
+  const isVolunteer = Boolean(user && access?.isVolunteer);
   const canScan = Boolean(
-    user && (user.role === 'executive' || ownsLoadedEvent || scanAccessForUid === user.uid)
+    user &&
+      (user.role === 'executive' ||
+        ownsLoadedEvent ||
+        access?.ownsEvent ||
+        access?.isVolunteer)
   );
 
-  // Check draft/completed ownership or volunteer assignment only when not already known from loaded events
   useEffect(() => {
-    if (authLoading || !user || user.role === 'executive' || ownsLoadedEvent) return;
+    if (authLoading || !user || user.role === 'executive') return;
     let active = true;
-    hasCheckInAccess(user, emailVerified)
-      .then((allowed) => {
-        if (active && allowed) {
-          setScanAccessForUid(user.uid);
-        }
+    getUserEventAccess(user, emailVerified)
+      .then((result) => {
+        if (active) setAccessState({ uid: user.uid, access: result });
       })
       .catch(() => {
         // Leave scanner shortcut hidden on error
@@ -60,7 +65,7 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, [authLoading, user, emailVerified, ownsLoadedEvent]);
+  }, [authLoading, user, emailVerified]);
 
   const filteredEvents = useMemo(() => {
     return events.filter((evt) => {
@@ -92,9 +97,16 @@ export default function HomePage() {
       {/* Hero */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-teal-950 to-emerald-950 px-6 py-12 text-white shadow-sm sm:px-12 sm:py-16">
         <div className="relative z-10 max-w-2xl">
-          <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-teal-200 ring-1 ring-inset ring-white/20">
-            Built for your department
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-teal-200 ring-1 ring-inset ring-white/20">
+              Built for your department
+            </span>
+            {isVolunteer && (
+              <span className="inline-flex items-center rounded-full bg-indigo-500/25 px-3 py-1 text-xs font-semibold text-indigo-100 ring-1 ring-inset ring-indigo-300/40">
+                Signed in as Volunteer
+              </span>
+            )}
+          </div>
           <h1 className="mt-4 text-3xl font-bold tracking-tight sm:text-5xl">
             Host events, issue QR tickets, check in with ease.
           </h1>

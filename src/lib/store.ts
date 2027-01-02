@@ -204,34 +204,54 @@ export async function listManagedEvents(user: UserProfile): Promise<TranquiloEve
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export interface UserEventAccess {
+  ownsEvent: boolean;
+  isVolunteer: boolean;
+}
+
+export async function getUserEventAccess(
+  user: UserProfile,
+  emailVerified = true
+): Promise<UserEventAccess> {
+  const email = user.email.toLowerCase();
+  const db = getFirebaseDb();
+
+  if (db) {
+    let ownsEvent = false;
+    let isVolunteer = false;
+
+    const ownedSnap = await getDocs(
+      query(collection(db, 'events'), where('organizerId', '==', user.uid), limit(1))
+    );
+    ownsEvent = !ownedSnap.empty;
+
+    if (emailVerified && email) {
+      try {
+        const volSnap = await getDocs(
+          query(collectionGroup(db, 'volunteers'), where('email', '==', email), limit(1))
+        );
+        isVolunteer = !volSnap.empty;
+      } catch {
+        isVolunteer = false;
+      }
+    }
+
+    return { ownsEvent, isVolunteer };
+  }
+
+  return {
+    ownsEvent: readLocalEvents().some((e) => e.organizerId === user.uid),
+    isVolunteer: readLocalVolunteers().some((v) => v.email.toLowerCase() === email),
+  };
+}
+
 export async function hasCheckInAccess(
   user: UserProfile,
   emailVerified = true
 ): Promise<boolean> {
   if (user.role === 'executive') return true;
-  const email = user.email.toLowerCase();
-  const db = getFirebaseDb();
-
-  if (db) {
-    const ownedSnap = await getDocs(
-      query(collection(db, 'events'), where('organizerId', '==', user.uid), limit(1))
-    );
-    if (!ownedSnap.empty) return true;
-
-    if (!emailVerified || !email) return false;
-    try {
-      const volSnap = await getDocs(
-        query(collectionGroup(db, 'volunteers'), where('email', '==', email), limit(1))
-      );
-      return !volSnap.empty;
-    } catch {
-      return false;
-    }
-  }
-
-  const ownsLocal = readLocalEvents().some((e) => e.organizerId === user.uid);
-  if (ownsLocal) return true;
-  return readLocalVolunteers().some((v) => v.email.toLowerCase() === email);
+  const access = await getUserEventAccess(user, emailVerified);
+  return access.ownsEvent || access.isVolunteer;
 }
 
 export async function getEventBySlug(slug: string): Promise<TranquiloEvent | null> {

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -14,12 +14,51 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { useAuth } from './AuthProvider';
+import { getUserEventAccess, type UserEventAccess } from '@/lib/store';
 
 export function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, signOut } = useAuth();
+  const { user, emailVerified, signOut } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [accessState, setAccessState] = useState<{ uid: string; access: UserEventAccess } | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!user || user.role === 'executive') return;
+    let active = true;
+    getUserEventAccess(user, emailVerified)
+      .then((access) => {
+        if (active) setAccessState({ uid: user.uid, access });
+      })
+      .catch(() => {
+        // Keep base account role label on error
+      });
+    return () => {
+      active = false;
+    };
+  }, [user, emailVerified]);
+
+  const access = user && accessState?.uid === user.uid ? accessState.access : null;
+  const isVolunteerOnly = Boolean(
+    user && user.role !== 'executive' && access?.isVolunteer && !access.ownsEvent
+  );
+  const roleLabel = !user
+    ? ''
+    : user.role === 'executive'
+      ? 'Executive'
+      : access?.ownsEvent && access.isVolunteer
+        ? 'Host · Volunteer'
+        : access?.isVolunteer
+          ? 'Volunteer'
+          : access?.ownsEvent
+            ? 'Host'
+            : user.role === 'volunteer'
+              ? 'Volunteer'
+              : 'Attendee';
+  const isVolunteerBadge =
+    roleLabel === 'Volunteer' || roleLabel === 'Host · Volunteer';
 
   const isSharePage = pathname.startsWith('/e/');
 
@@ -86,16 +125,30 @@ export function Navbar() {
         <div className="hidden items-center gap-3 md:flex">
           {user ? (
             <>
-              <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 py-1 pl-2 pr-3">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-teal-600 text-xs font-semibold text-white">
+              <div
+                className={`flex items-center gap-2 rounded-full border py-1 pl-2 pr-3 ${
+                  isVolunteerOnly
+                    ? 'border-indigo-200 bg-indigo-50/70'
+                    : 'border-slate-200 bg-slate-50'
+                }`}
+              >
+                <span
+                  className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold text-white ${
+                    isVolunteerBadge ? 'bg-indigo-600' : 'bg-teal-600'
+                  }`}
+                >
                   {user.displayName.charAt(0).toUpperCase()}
                 </span>
                 <div className="flex flex-col leading-tight">
                   <span className="max-w-[130px] truncate text-xs font-semibold text-slate-800">
                     {user.displayName}
                   </span>
-                  <span className="text-[10px] font-medium uppercase tracking-wide text-teal-700">
-                    {user.role}
+                  <span
+                    className={`text-[10px] font-semibold uppercase tracking-wide ${
+                      isVolunteerBadge ? 'text-indigo-700' : 'text-teal-700'
+                    }`}
+                  >
+                    {roleLabel}
                   </span>
                 </div>
               </div>
@@ -171,8 +224,17 @@ export function Navbar() {
                   <p className="truncate text-sm font-semibold text-slate-900">
                     {user.displayName}
                   </p>
-                  <p className="truncate text-xs text-slate-500">
-                    {user.email} · <span className="capitalize text-teal-700">{user.role}</span>
+                  <p className="flex flex-wrap items-center gap-1.5 truncate text-xs text-slate-500">
+                    <span className="truncate">{user.email}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+                        isVolunteerBadge
+                          ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200'
+                          : 'bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-200'
+                      }`}
+                    >
+                      {roleLabel}
+                    </span>
                   </p>
                 </div>
                 <button

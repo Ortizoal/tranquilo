@@ -113,13 +113,30 @@ function CheckInContent() {
     );
   }
 
+  const selectedEvent = events.find((e) => e.id === selectedEventId) ?? null;
+  const isVolunteerForEvent = (evt: TranquiloEvent) =>
+    Boolean(user && user.role !== 'executive' && evt.organizerId !== user.uid);
+  const showVolunteerBadge = Boolean(
+    user &&
+      (selectedEvent
+        ? isVolunteerForEvent(selectedEvent)
+        : events.length > 0 && events.every((e) => isVolunteerForEvent(e)))
+  );
+
   return (
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <div className="inline-flex items-center gap-2 rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200">
-            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Live Check-In Desk</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-2 rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800 ring-1 ring-inset ring-teal-200">
+              <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Live Check-In Desk</span>
+            </div>
+            {showVolunteerBadge && (
+              <span className="inline-flex items-center rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800 ring-1 ring-inset ring-indigo-200">
+                Volunteer Mode
+              </span>
+            )}
           </div>
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">
             Scan Attendee Tickets
@@ -143,6 +160,7 @@ function CheckInContent() {
             {events.map((evt) => (
               <option key={evt.id} value={evt.id}>
                 {evt.title}
+                {isVolunteerForEvent(evt) ? ' (Volunteer)' : ''}
               </option>
             ))}
           </select>
