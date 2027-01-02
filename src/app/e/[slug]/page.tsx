@@ -9,8 +9,6 @@ import {
   Clock,
   MapPin,
   Users,
-  Share2,
-  Check,
   CheckCircle2,
 } from 'lucide-react';
 import {
@@ -20,11 +18,11 @@ import {
 } from '@/lib/store';
 import { useAuth } from '@/components/AuthProvider';
 import { QRTicketCard } from '@/components/QRTicketCard';
+import { ShareEventActions } from '@/components/ShareEventActions';
 import type { TranquiloEvent, Registration, SendTicketResponse } from '@/types';
 import {
   formatEventDate,
   formatTime,
-  getShareableUrl,
   PROGRAM_SUGGESTIONS,
 } from '@/lib/utils';
 
@@ -36,7 +34,6 @@ function EventShareContent() {
   const [event, setEvent] = useState<TranquiloEvent | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [copied, setCopied] = useState(false);
 
   // Registration form state (null means untouched — auto-fills from signed-in non-host account)
   const [attendeeNameInput, setAttendeeNameInput] = useState<string | null>(null);
@@ -78,18 +75,6 @@ function EventShareContent() {
   const isHost = Boolean(user && event && user.uid === event.organizerId);
   const attendeeName = attendeeNameInput ?? (user && event && !isHost ? user.displayName : '');
   const attendeeEmail = attendeeEmailInput ?? (user && event && !isHost ? user.email : '');
-
-  const handleCopyLink = async () => {
-    if (!event) return;
-    const url = getShareableUrl(event.slug);
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      window.prompt('Copy this shareable link:', url);
-    }
-  };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,23 +209,7 @@ function EventShareContent() {
         ) : (
           <span />
         )}
-        <button
-          type="button"
-          onClick={() => void handleCopyLink()}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
-        >
-          {copied ? (
-            <>
-              <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-              <span>Link copied!</span>
-            </>
-          ) : (
-            <>
-              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Share link</span>
-            </>
-          )}
-        </button>
+        <ShareEventActions event={event} compact />
       </div>
 
       {/* Confirmation Ticket View */}

@@ -4,8 +4,6 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Plus,
-  Share2,
-  Check,
   QrCode,
   Users,
   Calendar,
@@ -17,6 +15,7 @@ import {
   ImagePlus,
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
+import { ShareEventActions } from '@/components/ShareEventActions';
 import { createEvent, deleteEvent, listManagedEvents } from '@/lib/store';
 import type { EventCategory, TranquiloEvent } from '@/types';
 import {
@@ -25,7 +24,6 @@ import {
   compressImageToDataUrl,
   formatEventDate,
   formatTime,
-  getShareableUrl,
   slugify,
 } from '@/lib/utils';
 
@@ -35,7 +33,6 @@ export default function DashboardPage() {
 
   const [events, setEvents] = useState<TranquiloEvent[]>([]);
   const [loading, setLoading] = useState(true);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
   // Create event form state
@@ -102,17 +99,6 @@ export default function DashboardPage() {
 
   const totalRegistered = events.reduce((sum, e) => sum + e.registeredCount, 0);
   const totalCheckedIn = events.reduce((sum, e) => sum + e.checkedInCount, 0);
-
-  const handleCopy = async (evt: TranquiloEvent) => {
-    const url = getShareableUrl(evt.slug);
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedId(evt.id);
-      setTimeout(() => setCopiedId(null), 2000);
-    } catch {
-      window.prompt('Copy this shareable registration link:', url);
-    }
-  };
 
   const handleFlyerChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setFlyerError('');
@@ -384,23 +370,7 @@ export default function DashboardPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy(evt)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    {copiedId === evt.id ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                        <span>Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Copy Link</span>
-                      </>
-                    )}
-                  </button>
+                  <ShareEventActions event={evt} compact />
                   <Link
                     href={`/e/${evt.slug}`}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
