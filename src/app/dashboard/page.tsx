@@ -70,10 +70,33 @@ export default function DashboardPage() {
   }, [user]);
 
   useEffect(() => {
-    if (!authLoading) {
-      void loadEvents();
+    if (authLoading) return;
+    let active = true;
+    if (!user) {
+      queueMicrotask(() => {
+        if (!active) return;
+        setEvents([]);
+        setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
     }
-  }, [authLoading, loadEvents]);
+    listManagedEvents(user)
+      .then((data) => {
+        if (!active) return;
+        setEvents(data);
+      })
+      .catch((err) => {
+        console.error('Failed to load managed events:', err);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authLoading, user]);
 
   const totalRegistered = events.reduce((sum, e) => sum + e.registeredCount, 0);
   const totalCheckedIn = events.reduce((sum, e) => sum + e.checkedInCount, 0);

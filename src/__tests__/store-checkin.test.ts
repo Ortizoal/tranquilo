@@ -1,0 +1,198 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('@/lib/firebase', () => ({
+  isFirebaseConfigured: false,
+  getFirebaseDb: () => null,
+  getFirebaseAuth: () => null,
+}));
+
+import {
+  createEvent,
+  deleteEvent,
+  getEventById,
+  registerForEvent,
+  checkInByTicketCode,
+  listRegistrationsForEvent,
+} from '@/lib/store';
+import { COVER_THEMES } from '@/lib/utils';
+
+function createMemoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value);
+    },
+    removeItem: (key: string) => {
+      map.delete(key);
+    },
+    clear: () => {
+      map.clear();
+    },
+  };
+}
+
+describe('store demo-mode event, registration, and check-in flows', () => {
+  beforeEach(() => {
+    const localStorage = createMemoryStorage();
+    vi.stubGlobal('window', { localStorage });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('registers with bijective colon-delimited ID, rejects duplicates, and enforces capacity', async () => {
+    const evt = await createEvent({
+      title: 'Unit Test Summit',
+      description: 'Testing registration invariants',
+      category: 'Conference',
+      date: '2027-04-10',
+      startTime: '09:00',
+      endTime: '12:00',
+      venue: 'Auditorium A',
+      department: 'Computer Science',
+      capacity: 1,
+      coverColor: COVER_THEMES[0].value,
+      flyerUrl: 'https://example.com/flyer.jpg',
+      status: 'published',
+      organizerId: 'exec_1',
+      organizerName: 'Exec Lead',
+      organizerEmail: 'exec@example.edu',
+      volunteerEmails: ['vol@example.edu'],
+    });
+
+    const reg = await registerForEvent({
+      event: evt,
+      attendeeName: 'Ama Mensah',
+      attendeeEmail: 'Ama.Mensah@Student.Edu',
+      contact: '024 111 2222',
+      program: 'Cybersecurity',
+    });
+
+    expect(reg.id).toBe(`reg_${evt.id}:ama.mensah@student.edu`);
+    expect(reg.attendeeEmail).toBe('ama.mensah@student.edu');
+    expect(reg.checkedIn).toBe(false);
+    expect(reg.checkedInByUid).toBeNull();
+
+    // Duplicate email rejected (case-insensitive)
+    await expect(
+      registerForEvent({
+        event: evt,
+        attendeeName: 'Ama Again',
+        attendeeEmail: 'ama.mensah@student.edu',
+        contact: '024 111 2222',
+        program: 'Cybersecurity',
+      })
+    ).rejects.toThrow(/already registered/i);
+
+    // Capacity of 1 blocks second attendee
+    await expect(
+      registerForEvent({
+        event: evt,
+        attendeeName: 'Second Person',
+        attendeeEmail: 'second@student.edu',
+        contact: '024 333 4444',
+        program: 'Applied Informatics',
+      })
+    ).rejects.toThrow(/full capacity/i);
+
+    const refreshed = await getEventById(evt.id);
+    expect(refreshed?.registeredCount).toBe(1);
+  });
+
+  it('checks in by plain code or QR JSON payload, prevents duplicates, and rejects wrong/missing events', async () => {
+    const evt1 = await createEvent({
+      title: 'Event One',
+      description: 'First event',
+      category: 'Workshop',
+      date: '2027-04-11',
+      startTime: '10:00',
+      endTime: '12:00',
+      venue: 'Lab 1',
+      department: 'IT',
+      capacity: 10,
+      coverColor: COVER_THEMES[1].value,
+      flyerUrl: 'https://example.com/1.jpg',
+      status: 'published',
+      organizerId: 'exec_1',
+      organizerName: 'Exec',
+      organizerEmail: 'exec@example.edu',
+      volunteerEmails: [],
+    });
+
+    const evt2 = await createEvent({
+      title: 'Event Two',
+      description: 'Second event',
+      category: 'Seminar',
+      date: '2027-04-12',
+      startTime: '14:00',
+      endTime: '16:00',
+      venue: 'Lab 2',
+      department: 'IT',
+      capacity: 10,
+      coverColor: COVER_THEMES[2].value,
+      flyerUrl: 'https://example.com/2.jpg',
+      status: 'published',
+      organizerId: 'exec_1',
+      organizerName: 'Exec',
+      organizerEmail: 'exec@example.edu',
+      volunteerEmails: [],
+    });
+
+    const reg = await registerForEvent({
+      event: evt1,
+      attendeeName: 'Kwame Boateng',
+      attendeeEmail: 'kwame@student.edu',
+      contact: '050 999 0000',
+      program: 'Diploma in IT',
+    });
+
+    // Empty / whitespace code
+    expect(
+      (await checkInByTicketCode({ rawCode: '   ', checkedInBy: 'vol@example.edu' })).status
+    ).toBe('not_found');
+
+    // Unknown code
+    expect(
+      (await checkInByTicketCode({ rawCode: 'TRQ-0000-0000', checkedInBy: 'vol@example.edu' }))
+        .status
+    ).toBe('not_found');
+
+    // Wrong event selected
+    const wrong = await checkInByTicketCode({
+      rawCode: reg.ticketCode,
+      checkedInBy: 'vol@example.edu',
+      expectedEventId: evt2.id,
+    });
+    expect(wrong.status).toBe('wrong_event');
+
+    // Valid check-in via lowercase QR JSON payload
+    const ok = await checkInByTicketCode({
+      rawCode: JSON.stringify({ ticketCode: reg.ticketCode.toLowerCase(), eventId: evt1.id }),
+      checkedInBy: 'Vol@Example.Edu',
+      checkedInByUid: 'vol_uid_1',
+      expectedEventId: evt1.id,
+    });
+    expect(ok.status).toBe('success');
+    expect(ok.registration?.checkedIn).toBe(true);
+    expect(ok.registration?.checkedInBy).toBe('vol@example.edu');
+    expect(ok.registration?.checkedInByUid).toBe('vol_uid_1');
+
+    // Duplicate check-in prevented
+    const dup = await checkInByTicketCode({
+      rawCode: reg.ticketCode,
+      checkedInBy: 'vol@example.edu',
+      expectedEventId: evt1.id,
+    });
+    expect(dup.status).toBe('already_checked_in');
+
+    // Counter incremented only once
+    expect((await getEventById(evt1.id))?.checkedInCount).toBe(1);
+
+    // Deleting event removes associated registrations
+    await deleteEvent(evt1.id);
+    expect(await getEventById(evt1.id)).toBeNull();
+    expect(await listRegistrationsForEvent(evt1.id)).toHaveLength(0);
+  });
+});

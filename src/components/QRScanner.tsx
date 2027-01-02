@@ -80,7 +80,7 @@ export function QRScanner({ onScan, paused = false }: QRScannerProps) {
     } finally {
       setStarting(false);
     }
-  }, [onScan, paused, stopCamera]);
+  }, [onScan, stopCamera]);
 
   useEffect(() => {
     return () => {

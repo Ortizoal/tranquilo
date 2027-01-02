@@ -38,9 +38,9 @@ function EventShareContent() {
   const [loadError, setLoadError] = useState('');
   const [copied, setCopied] = useState(false);
 
-  // Registration form state
-  const [attendeeName, setAttendeeName] = useState('');
-  const [attendeeEmail, setAttendeeEmail] = useState('');
+  // Registration form state (null means untouched — auto-fills from signed-in non-host account)
+  const [attendeeNameInput, setAttendeeNameInput] = useState<string | null>(null);
+  const [attendeeEmailInput, setAttendeeEmailInput] = useState<string | null>(null);
   const [contact, setContact] = useState('');
   const [program, setProgram] = useState('');
   const [website, setWebsite] = useState('');
@@ -51,10 +51,15 @@ function EventShareContent() {
 
   useEffect(() => {
     if (!slug) return;
-    setLoadError('');
+    let active = true;
     getEventBySlug(slug)
-      .then(setEvent)
+      .then((loaded) => {
+        if (!active) return;
+        setLoadError('');
+        setEvent(loaded);
+      })
       .catch((err) => {
+        if (!active) return;
         console.error('Failed to load event:', err);
         setLoadError(
           err instanceof Error
@@ -62,17 +67,17 @@ function EventShareContent() {
             : 'Could not load this event. Please check your connection and try again.'
         );
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [slug]);
 
   const isHost = Boolean(user && event && user.uid === event.organizerId);
-
-  useEffect(() => {
-    if (user && event && !isHost) {
-      setAttendeeName((prev) => prev || user.displayName);
-      setAttendeeEmail((prev) => prev || user.email);
-    }
-  }, [user, event, isHost]);
+  const attendeeName = attendeeNameInput ?? (user && event && !isHost ? user.displayName : '');
+  const attendeeEmail = attendeeEmailInput ?? (user && event && !isHost ? user.email : '');
 
   const handleCopyLink = async () => {
     if (!event) return;
@@ -256,8 +261,8 @@ function EventShareContent() {
               type="button"
               onClick={() => {
                 setTicket(null);
-                setAttendeeName('');
-                setAttendeeEmail('');
+                setAttendeeNameInput('');
+                setAttendeeEmailInput('');
                 setContact('');
                 setProgram('');
               }}
@@ -403,7 +408,7 @@ function EventShareContent() {
                     type="text"
                     required
                     value={attendeeName}
-                    onChange={(e) => setAttendeeName(e.target.value)}
+                    onChange={(e) => setAttendeeNameInput(e.target.value)}
                     placeholder="e.g. Kwame Boateng"
                     className="field-input mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
                   />
@@ -422,7 +427,7 @@ function EventShareContent() {
                     required
                     autoComplete="email"
                     value={attendeeEmail}
-                    onChange={(e) => setAttendeeEmail(e.target.value)}
+                    onChange={(e) => setAttendeeEmailInput(e.target.value)}
                     placeholder="you@student.edu"
                     className="field-input mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
                   />

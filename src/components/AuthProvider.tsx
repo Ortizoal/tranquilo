@@ -60,20 +60,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const auth = getFirebaseAuth();
     if (!auth) {
-      // Load local preview user if previously signed in
-      try {
-        const stored = window.localStorage.getItem(SEED_USER_KEY);
-        if (stored) {
-          setUser(JSON.parse(stored) as UserProfile);
-        } else {
+      // Defer local preview hydration to a microtask to satisfy react-hooks/set-state-in-effect and keep SSR consistent
+      let active = true;
+      queueMicrotask(() => {
+        if (!active) return;
+        try {
+          const stored = window.localStorage.getItem(SEED_USER_KEY);
+          setUser(stored ? (JSON.parse(stored) as UserProfile) : null);
+        } catch {
           setUser(null);
         }
-      } catch {
-        setUser(null);
-      }
-      setEmailVerified(true);
-      setLoading(false);
-      return;
+        setEmailVerified(true);
+        setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
     }
 
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
