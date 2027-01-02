@@ -13,7 +13,8 @@ import {
   ArrowRight,
   QrCode,
 } from 'lucide-react';
-import { listPublishedEvents } from '@/lib/store';
+import { listPublishedEvents, hasCheckInAccess } from '@/lib/store';
+import { useAuth } from '@/components/AuthProvider';
 import type { TranquiloEvent } from '@/types';
 import {
   EVENT_CATEGORIES,
@@ -23,11 +24,13 @@ import {
 } from '@/lib/utils';
 
 export default function HomePage() {
+  const { user, emailVerified, loading: authLoading } = useAuth();
   const [events, setEvents] = useState<TranquiloEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('All');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [scanAccessForUid, setScanAccessForUid] = useState<string | null>(null);
 
   useEffect(() => {
     listPublishedEvents()
@@ -35,6 +38,29 @@ export default function HomePage() {
       .catch(console.error)
       .finally(() => setLoading(false));
   }, []);
+
+  const ownsLoadedEvent = Boolean(user && events.some((evt) => evt.organizerId === user.uid));
+  const canScan = Boolean(
+    user && (user.role === 'executive' || ownsLoadedEvent || scanAccessForUid === user.uid)
+  );
+
+  // Check draft/completed ownership or volunteer assignment only when not already known from loaded events
+  useEffect(() => {
+    if (authLoading || !user || user.role === 'executive' || ownsLoadedEvent) return;
+    let active = true;
+    hasCheckInAccess(user, emailVerified)
+      .then((allowed) => {
+        if (active && allowed) {
+          setScanAccessForUid(user.uid);
+        }
+      })
+      .catch(() => {
+        // Leave scanner shortcut hidden on error
+      });
+    return () => {
+      active = false;
+    };
+  }, [authLoading, user, emailVerified, ownsLoadedEvent]);
 
   const filteredEvents = useMemo(() => {
     return events.filter((evt) => {
@@ -84,13 +110,15 @@ export default function HomePage() {
               <span>Host an event</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
-            <Link
-              href="/checkin"
-              className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-5 py-2.5 text-sm font-semibold text-white ring-1 ring-inset ring-white/25 transition hover:bg-white/20"
-            >
-              <QrCode className="h-4 w-4" aria-hidden="true" />
-              <span>Open QR Scanner</span>
-            </Link>
+            {canScan && (
+              <Link
+                href="/checkin"
+                className="inline-flex items-center gap-2 rounded-xl bg-white/10 px-5 py-2.5 text-sm font-semibold text-white ring-1 ring-inset ring-white/25 transition hover:bg-white/20"
+              >
+                <QrCode className="h-4 w-4" aria-hidden="true" />
+                <span>Open QR Scanner</span>
+              </Link>
+            )}
           </div>
         </div>
         <div

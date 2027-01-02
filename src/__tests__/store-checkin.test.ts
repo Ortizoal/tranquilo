@@ -14,6 +14,7 @@ import {
   checkInByTicketCode,
   listRegistrationsForEvent,
   removeRegistration,
+  hasCheckInAccess,
 } from '@/lib/store';
 import { COVER_THEMES } from '@/lib/utils';
 
@@ -263,5 +264,44 @@ describe('store demo-mode event, registration, and check-in flows', () => {
     expect((await getEventById(evt.id))?.registeredCount).toBe(0);
     expect((await getEventById(evt.id))?.checkedInCount).toBe(0);
     expect(await listRegistrationsForEvent(evt.id)).toHaveLength(0);
+  });
+
+  it('checks scanner visibility access for executives, owners, volunteers, and regular attendees', async () => {
+    await createEvent({
+      title: 'Access Check Event',
+      description: 'Testing scanner shortcut visibility',
+      category: 'Workshop',
+      date: '2027-04-20',
+      startTime: '09:00',
+      endTime: '11:00',
+      venue: 'Lab 3',
+      department: 'IT',
+      capacity: 30,
+      coverColor: COVER_THEMES[0].value,
+      flyerUrl: 'https://example.com/flyer.jpg',
+      status: 'draft',
+      organizerId: 'owner_uid',
+      organizerName: 'Owner',
+      organizerEmail: 'owner@example.edu',
+      volunteerEmails: ['helper@example.edu'],
+    });
+
+    const baseUser = {
+      displayName: 'Test',
+      createdAt: '2027-01-01T00:00:00.000Z',
+    };
+
+    expect(
+      await hasCheckInAccess({ ...baseUser, uid: 'exec_uid', email: 'exec@example.edu', role: 'executive' })
+    ).toBe(true);
+    expect(
+      await hasCheckInAccess({ ...baseUser, uid: 'owner_uid', email: 'owner@example.edu', role: 'attendee' })
+    ).toBe(true);
+    expect(
+      await hasCheckInAccess({ ...baseUser, uid: 'vol_uid', email: 'helper@example.edu', role: 'attendee' })
+    ).toBe(true);
+    expect(
+      await hasCheckInAccess({ ...baseUser, uid: 'student_uid', email: 'student@example.edu', role: 'attendee' })
+    ).toBe(false);
   });
 });
