@@ -12,17 +12,29 @@ import {
   UserCheck,
   Zap,
   Eye,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { QRScanner } from '@/components/QRScanner';
+import { isFirebaseConfigured } from '@/lib/firebase';
+import {
+  getScanFeedbackKind,
+  playScanFeedback,
+  summarizeCheckInProgress,
+  unlockScanAudio,
+} from '@/lib/scan-feedback';
 import {
   checkInByTicketCode,
   listManagedEvents,
   listPublishedEvents,
   lookupTicketByCode,
+  subscribeToEvent,
   type CheckInResult,
 } from '@/lib/store';
 import type { Registration, TranquiloEvent } from '@/types';
+
+const SOUND_PREF_KEY = 'tranquilo_checkin_sound';
 
 function CheckInContent() {
   const searchParams = useSearchParams();
@@ -34,24 +46,91 @@ function CheckInContent() {
   const [lastResult, setLastResult] = useState<CheckInResult | null>(null);
   const [pendingReview, setPendingReview] = useState<Registration | null>(null);
   const [reviewFirst, setReviewFirst] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [history, setHistory] = useState<Array<CheckInResult & { time: string }>>([]);
   const [processing, setProcessing] = useState(false);
   const processingRef = useRef(false);
 
+  const loadEventsList = useCallback(async () => {
+    try {
+      const list = user
+        ? await listManagedEvents(user)
+        : isDemoMode
+          ? await listPublishedEvents()
+          : [];
+      setEvents(list);
+      setSelectedEventId((prev) => (prev || list.length === 0 ? prev : list[0].id));
+    } catch (err) {
+      console.error('Failed to load events for check-in:', err);
+    }
+  }, [user, isDemoMode]);
+
   useEffect(() => {
-    const load = async () => {
-      try {
-        const list = user ? await listManagedEvents(user) : isDemoMode ? await listPublishedEvents() : [];
+    let active = true;
+    const loader = user
+      ? listManagedEvents(user)
+      : isDemoMode
+        ? listPublishedEvents()
+        : Promise.resolve([]);
+    loader
+      .then((list) => {
+        if (!active) return;
         setEvents(list);
-        if (!selectedEventId && list.length > 0) {
-          setSelectedEventId(list[0].id);
-        }
-      } catch (err) {
+        setSelectedEventId((prev) => (prev || list.length === 0 ? prev : list[0].id));
+      })
+      .catch((err) => {
+        if (!active) return;
         console.error('Failed to load events for check-in:', err);
-      }
+      });
+    return () => {
+      active = false;
     };
-    void load();
-  }, [user, isDemoMode, selectedEventId]);
+  }, [user, isDemoMode]);
+
+  // Restore saved sound preference after mount without SSR hydration mismatch
+  useEffect(() => {
+    queueMicrotask(() => {
+      try {
+        const stored = window.localStorage.getItem(SOUND_PREF_KEY);
+        if (stored === 'off') setSoundEnabled(false);
+      } catch {
+        // Ignore storage errors
+      }
+    });
+  }, []);
+
+  // Live check-in counter across multiple volunteers/devices scanning the same event
+  useEffect(() => {
+    if (!isFirebaseConfigured || !selectedEventId || (!user && !isDemoMode)) return;
+    const unsub = subscribeToEvent(
+      selectedEventId,
+      (updated) => {
+        if (!updated) return;
+        setEvents((prev) =>
+          prev.some((e) => e.id === updated.id)
+            ? prev.map((e) => (e.id === updated.id ? updated : e))
+            : [...prev, updated]
+        );
+      },
+      (err) => {
+        console.warn('Live event counter notice:', err);
+      }
+    );
+    return () => unsub();
+  }, [selectedEventId, user, isDemoMode]);
+
+  const toggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      if (next) unlockScanAudio();
+      try {
+        window.localStorage.setItem(SOUND_PREF_KEY, next ? 'on' : 'off');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const recordHistory = useCallback((result: CheckInResult) => {
     const nowStr = new Date().toLocaleTimeString([], {
@@ -85,13 +164,18 @@ function CheckInContent() {
       setLastResult(result);
       setPendingReview(null);
       recordHistory(result);
+      playScanFeedback(getScanFeedbackKind(result.status), { soundEnabled });
+      if (result.status === 'success' && (!isFirebaseConfigured || !selectedEventId)) {
+        void loadEventsList();
+      }
     },
-    [events, recordHistory, selectedEventId, user]
+    [events, loadEventsList, recordHistory, selectedEventId, soundEnabled, user]
   );
 
   const handleScan = useCallback(
     async (rawCode: string) => {
       if (processingRef.current || pendingReview) return;
+      unlockScanAudio();
       processingRef.current = true;
       setProcessing(true);
       try {
@@ -104,6 +188,7 @@ function CheckInContent() {
           if (lookup.status === 'ready' && lookup.registration) {
             setPendingReview(lookup.registration);
             setLastResult(null);
+            playScanFeedback('success', { soundEnabled });
             return;
           }
           const result: CheckInResult = {
@@ -114,6 +199,7 @@ function CheckInContent() {
           setPendingReview(null);
           setLastResult(result);
           recordHistory(result);
+          playScanFeedback(getScanFeedbackKind(result.status), { soundEnabled });
           return;
         }
         await commitCheckIn(rawCode);
@@ -123,16 +209,18 @@ function CheckInContent() {
           status: 'not_found',
           message: err instanceof Error ? err.message : 'Check-in failed. Please try again.',
         });
+        playScanFeedback('error', { soundEnabled });
       } finally {
         processingRef.current = false;
         setProcessing(false);
       }
     },
-    [commitCheckIn, events, pendingReview, recordHistory, reviewFirst, selectedEventId]
+    [commitCheckIn, events, pendingReview, recordHistory, reviewFirst, selectedEventId, soundEnabled]
   );
 
   const handleConfirmReview = async () => {
     if (!pendingReview || processingRef.current) return;
+    unlockScanAudio();
     processingRef.current = true;
     setProcessing(true);
     try {
@@ -143,6 +231,7 @@ function CheckInContent() {
         status: 'not_found',
         message: err instanceof Error ? err.message : 'Check-in failed. Please try again.',
       });
+      playScanFeedback('error', { soundEnabled });
     } finally {
       processingRef.current = false;
       setProcessing(false);
@@ -172,6 +261,7 @@ function CheckInContent() {
   }
 
   const selectedEvent = events.find((e) => e.id === selectedEventId) ?? null;
+  const progress = summarizeCheckInProgress(events, selectedEventId);
   const isVolunteerForEvent = (evt: TranquiloEvent) =>
     Boolean(user && user.role !== 'executive' && evt.organizerId !== user.uid);
   const showVolunteerBadge = Boolean(
@@ -228,8 +318,42 @@ function CheckInContent() {
         </div>
       </div>
 
-      {/* Scan Mode Toggle */}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+      {/* Live Check-In Progress Counter */}
+      {events.length > 0 && (
+        <div
+          aria-live="polite"
+          className="mt-5 rounded-2xl border border-slate-200 bg-white px-4 py-3.5 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              {isFirebaseConfigured && selectedEventId && (
+                <span
+                  className="h-2 w-2 animate-pulse rounded-full bg-emerald-500"
+                  aria-hidden="true"
+                />
+              )}
+              <span className="font-semibold text-slate-900">
+                {progress.checkedIn} / {progress.registered} checked in
+              </span>
+              <span className="text-slate-500">
+                · {progress.remaining} waiting
+              </span>
+            </div>
+            <span className="rounded-full bg-teal-50 px-2.5 py-0.5 text-[11px] font-bold text-teal-800 ring-1 ring-inset ring-teal-200">
+              {progress.percentage}%
+            </span>
+          </div>
+          <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-teal-500 to-emerald-500 transition-all duration-300"
+              style={{ width: `${progress.percentage}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Scan Mode & Sound Toggle */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
         <div>
           <p className="text-xs font-semibold text-slate-900">Check-in mode</p>
           <p className="text-[11px] text-slate-500">
@@ -238,43 +362,64 @@ function CheckInContent() {
               : 'Automatically check attendees in immediately when their ticket is scanned.'}
           </p>
         </div>
-        <div
-          role="group"
-          aria-label="Check-in scan mode"
-          className="inline-flex rounded-xl bg-slate-100 p-1"
-        >
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            aria-pressed={!reviewFirst}
-            onClick={() => {
-              setReviewFirst(false);
-              setPendingReview(null);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              !reviewFirst
-                ? 'bg-white text-teal-800 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
+            aria-pressed={soundEnabled}
+            onClick={toggleSound}
+            title={soundEnabled ? 'Mute scan sounds' : 'Enable scan sounds'}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              soundEnabled
+                ? 'border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100'
+                : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
             }`}
           >
-            <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Instant</span>
+            {soundEnabled ? (
+              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>{soundEnabled ? 'Sound On' : 'Muted'}</span>
           </button>
-          <button
-            type="button"
-            aria-pressed={reviewFirst}
-            onClick={() => {
-              setReviewFirst(true);
-              setPendingReview(null);
-            }}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              reviewFirst
-                ? 'bg-white text-teal-800 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+
+          <div
+            role="group"
+            aria-label="Check-in scan mode"
+            className="inline-flex rounded-xl bg-slate-100 p-1"
           >
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Review First</span>
-          </button>
+            <button
+              type="button"
+              aria-pressed={!reviewFirst}
+              onClick={() => {
+                setReviewFirst(false);
+                setPendingReview(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                !reviewFirst
+                  ? 'bg-white text-teal-800 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Instant</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={reviewFirst}
+              onClick={() => {
+                setReviewFirst(true);
+                setPendingReview(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                reviewFirst
+                  ? 'bg-white text-teal-800 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Review First</span>
+            </button>
+          </div>
         </div>
       </div>
 
