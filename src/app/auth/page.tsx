@@ -6,6 +6,34 @@ import { ShieldCheck, QrCode, Ticket, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import type { UserRole } from '@/types';
 
+function formatAuthError(err: unknown, fallback: string): string {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message : '';
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
+    return 'Incorrect email or password. Please check your details and try again.';
+  }
+  if (code === 'auth/email-already-in-use') {
+    return 'An account with this email already exists. Switch to "Sign in" instead.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Password should be at least 6 characters long.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error. Please check your internet connection and try again.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many attempts. Please wait a few minutes and try again.';
+  }
+  if (msg.includes('DB_TIMEOUT')) {
+    return 'Browser storage timed out while saving your session. Refresh the app and try again.';
+  }
+  return msg || fallback;
+}
+
 export default function AuthPage() {
   const router = useRouter();
   const { signInWithEmail, signUpWithEmail, signInWithGoogle, signInAsDemo, isDemoMode } =
@@ -32,7 +60,7 @@ export default function AuthPage() {
       }
       router.push('/');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.');
+      setError(formatAuthError(err, 'Authentication failed. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -45,7 +73,7 @@ export default function AuthPage() {
       await signInWithGoogle();
       router.push('/');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      setError(formatAuthError(err, 'Google sign-in failed.'));
     } finally {
       setSubmitting(false);
     }

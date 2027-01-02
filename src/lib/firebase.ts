@@ -1,5 +1,14 @@
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
+import {
+  getAuth,
+  initializeAuth,
+  browserLocalPersistence,
+  indexedDBLocalPersistence,
+  browserSessionPersistence,
+  browserPopupRedirectResolver,
+  GoogleAuthProvider,
+  type Auth,
+} from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 
 const firebaseConfig = {
@@ -35,7 +44,25 @@ export function getFirebaseAuth(): Auth | null {
   if (!authInstance) {
     const app = getFirebaseApp();
     if (!app) return null;
-    authInstance = getAuth(app);
+    if (typeof window !== 'undefined') {
+      try {
+        // Put localStorage persistence first to avoid the 2.5s IndexedDB DB_TIMEOUT
+        // regression in firebase@13.5.x (@firebase/auth@1.13.12+) on mobile devices.
+        authInstance = initializeAuth(app, {
+          popupRedirectResolver: browserPopupRedirectResolver,
+          persistence: [
+            browserLocalPersistence,
+            indexedDBLocalPersistence,
+            browserSessionPersistence,
+          ],
+        });
+      } catch {
+        // Reuse existing instance during HMR if already initialized
+        authInstance = getAuth(app);
+      }
+    } else {
+      authInstance = getAuth(app);
+    }
   }
   return authInstance;
 }
