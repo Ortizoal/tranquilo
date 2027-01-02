@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, X } from 'lucide-react';
 import { updateEvent } from '@/lib/store';
 import type { EventCategory, EventStatus, TranquiloEvent } from '@/types';
-import { COVER_THEMES, EVENT_CATEGORIES, compressImageToDataUrl } from '@/lib/utils';
+import { COVER_THEMES, EVENT_CATEGORIES } from '@/lib/utils';
+import { uploadFlyerImage } from '@/lib/flyer-upload';
 
 interface EditEventModalProps {
   event: TranquiloEvent;
@@ -32,6 +33,8 @@ export function EditEventModal({
   const [capacity, setCapacity] = useState(event.capacity);
   const [coverColor, setCoverColor] = useState(event.coverColor);
   const [flyerUrl, setFlyerUrl] = useState(event.flyerUrl || '');
+  const [flyerStorage, setFlyerStorage] = useState<'cloudinary' | 'inline' | null>(null);
+  const [uploadingFlyer, setUploadingFlyer] = useState(false);
   const [flyerError, setFlyerError] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -46,20 +49,17 @@ export function EditEventModal({
   const handleFlyerChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setFlyerError('');
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setFlyerError('Please select a valid image file (PNG, JPG, or WebP).');
-      return;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      setFlyerError('Image is too large. Please pick a file under 8 MB.');
-      return;
-    }
+    setUploadingFlyer(true);
     try {
-      const compressed = await compressImageToDataUrl(file, 1200, 0.8);
-      setFlyerUrl(compressed);
+      const result = await uploadFlyerImage(file);
+      setFlyerUrl(result.url);
+      setFlyerStorage(result.storage);
     } catch (err) {
-      setFlyerError(err instanceof Error ? err.message : 'Could not process image.');
+      setFlyerError(err instanceof Error ? err.message : 'Could not upload image.');
+    } finally {
+      setUploadingFlyer(false);
     }
   };
 
@@ -315,18 +315,26 @@ export function EditEventModal({
               />
               <label
                 htmlFor="edit-evt-flyer"
-                className="absolute right-2.5 top-2.5 inline-flex cursor-pointer items-center gap-1 rounded-lg bg-slate-900/80 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm hover:bg-slate-900"
+                className={`absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-lg bg-slate-900/80 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm ${
+                  uploadingFlyer ? 'opacity-60' : 'cursor-pointer hover:bg-slate-900'
+                }`}
               >
                 <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Replace flyer</span>
+                <span>{uploadingFlyer ? 'Uploading...' : 'Replace flyer'}</span>
                 <input
                   id="edit-evt-flyer"
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp"
+                  disabled={uploadingFlyer}
                   onChange={(e) => void handleFlyerChange(e)}
                   className="sr-only"
                 />
               </label>
+              {flyerStorage === 'cloudinary' && !uploadingFlyer && (
+                <span className="absolute bottom-2.5 left-2.5 rounded-full bg-emerald-700/90 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-sm">
+                  Uploaded to CDN
+                </span>
+              )}
             </div>
           ) : (
             <label
@@ -335,12 +343,13 @@ export function EditEventModal({
             >
               <ImagePlus className="h-6 w-6 text-teal-600" aria-hidden="true" />
               <span className="text-xs font-semibold text-slate-800">
-                Click to upload an event flyer or cover photo
+                {uploadingFlyer ? 'Uploading flyer...' : 'Click to upload an event flyer or cover photo'}
               </span>
               <input
                 id="edit-evt-flyer"
                 type="file"
-                accept="image/*"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={uploadingFlyer}
                 onChange={(e) => void handleFlyerChange(e)}
                 className="sr-only"
               />
@@ -386,10 +395,10 @@ export function EditEventModal({
           </button>
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || uploadingFlyer}
             className="rounded-xl bg-teal-700 px-5 py-2 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
           >
-            {saving ? 'Saving...' : 'Save Changes'}
+            {saving ? 'Saving...' : uploadingFlyer ? 'Uploading flyer...' : 'Save Changes'}
           </button>
         </div>
       </form>
