@@ -606,6 +606,68 @@ export async function updateRegistrationEmailStatus(
   }
 }
 
+export async function removeRegistration(params: {
+  eventId: string;
+  registrationId: string;
+}): Promise<{ deleted: boolean; wasCheckedIn: boolean }> {
+  const now = new Date().toISOString();
+  const db = getFirebaseDb();
+
+  if (db) {
+    const regRef = doc(db, 'registrations', params.registrationId);
+    const eventRef = doc(db, 'events', params.eventId);
+    const eventStateRef = doc(db, 'eventState', params.eventId);
+
+    return runTransaction(db, async (tx) => {
+      const regSnap = await tx.get(regRef);
+      if (!regSnap.exists()) {
+        return { deleted: false, wasCheckedIn: false };
+      }
+      const regData = regSnap.data() as Omit<Registration, 'id'>;
+      if (regData.eventId !== params.eventId) {
+        throw new Error('Registration does not belong to this event.');
+      }
+      const wasCheckedIn = Boolean(regData.checkedIn);
+      tx.delete(regRef);
+      tx.update(eventRef, {
+        registeredCount: increment(-1),
+        ...(wasCheckedIn ? { checkedInCount: increment(-1) } : {}),
+        updatedAt: now,
+      });
+      tx.update(eventStateRef, {
+        lastDeletedRegId: params.registrationId,
+        updatedAt: now,
+      });
+      return { deleted: true, wasCheckedIn };
+    });
+  }
+
+  const regs = readLocalRegistrations();
+  const target = regs.find(
+    (r) => r.id === params.registrationId && r.eventId === params.eventId
+  );
+  if (!target) {
+    return { deleted: false, wasCheckedIn: false };
+  }
+  const wasCheckedIn = Boolean(target.checkedIn);
+  writeLocalRegistrations(regs.filter((r) => r.id !== params.registrationId));
+
+  const events = readLocalEvents();
+  const eIdx = events.findIndex((e) => e.id === params.eventId);
+  if (eIdx !== -1) {
+    events[eIdx] = {
+      ...events[eIdx],
+      registeredCount: Math.max(0, events[eIdx].registeredCount - 1),
+      checkedInCount: wasCheckedIn
+        ? Math.max(0, events[eIdx].checkedInCount - 1)
+        : events[eIdx].checkedInCount,
+      updatedAt: now,
+    };
+    writeLocalEvents(events);
+  }
+  return { deleted: true, wasCheckedIn };
+}
+
 export async function listRegistrationsForEvent(eventId: string): Promise<Registration[]> {
   const db = getFirebaseDb();
   if (db) {

@@ -21,6 +21,7 @@ import {
   getEventById,
   listRegistrationsForEvent,
   listVolunteersForEvent,
+  removeRegistration,
   removeVolunteerFromEvent,
   subscribeToEvent,
   subscribeToRegistrationsForEvent,
@@ -264,6 +265,20 @@ function ManageEventContent() {
     return res;
   };
 
+  const handleRemoveRegistration = async (reg: Registration) => {
+    if (!event || !isOwnerOrExec) {
+      return { deleted: false, wasCheckedIn: false };
+    }
+    const res = await removeRegistration({
+      eventId: event.id,
+      registrationId: reg.id,
+    });
+    if (res.deleted && !isFirebaseConfigured) {
+      await handleManualRefresh();
+    }
+    return res;
+  };
+
   if (isFirebaseConfigured && !authLoading && !user) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center">
@@ -463,8 +478,10 @@ function ManageEventContent() {
           registrations={registrations}
           isLive={isFirebaseConfigured}
           refreshing={refreshing}
+          canRemove={isOwnerOrExec}
           onRefresh={handleManualRefresh}
           onCheckIn={handleManualCheckIn}
+          onRemove={handleRemoveRegistration}
         />
 
         {/* Volunteer Access Control */}

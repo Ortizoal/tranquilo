@@ -59,6 +59,7 @@ rules_version = '2';
 //   - eventId: string (required, immutable, == document ID)
 //   - lastRegId: string | null (required, null on create, valid registration ID on atomic registration update)
 //   - lastCheckedInRegId: string | null (required, null on create, valid registration ID on atomic check-in update)
+//   - lastDeletedRegId: string | null (optional, absent/null on create, valid registration ID on atomic organizer/exec attendee removal)
 //   - updatedAt: string (required, ISO 8601 timestamp <= 40 chars)
 //
 // Subcollection: events/{eventId}/volunteers
@@ -355,13 +356,14 @@ service cloud.firestore {
     }
 
     function isValidEventState(data, eventId) {
-      return hasOnlyAllowedFields(data, ['eventId', 'lastRegId', 'lastCheckedInRegId', 'updatedAt'])
+      return hasOnlyAllowedFields(data, ['eventId', 'lastRegId', 'lastCheckedInRegId', 'lastDeletedRegId', 'updatedAt'])
         && hasRequiredFields(data, ['eventId', 'lastRegId', 'lastCheckedInRegId', 'updatedAt'])
         && isValidEventId(eventId)
         && data.eventId is string
         && data.eventId == eventId
         && (data.lastRegId == null || isValidRegId(data.lastRegId))
         && (data.lastCheckedInRegId == null || isValidRegId(data.lastCheckedInRegId))
+        && (data.get('lastDeletedRegId', null) == null || isValidRegId(data.get('lastDeletedRegId', '')))
         && isValidIsoTimestamp(data.updatedAt);
     }
 
@@ -593,6 +595,93 @@ service cloud.firestore {
         && verifyRegCheckInWithEvent(eventId, registrationId, get(eventPath).data);
     }
 
+    // ---- Atomic Registration Deletion Coupling Helpers ----
+    function matchesDeletedRegDecrement(eventId, regData, prevEvent, nextEvent) {
+      let prevReg = prevEvent.get('registeredCount', -1);
+      let prevChecked = prevEvent.get('checkedInCount', -1);
+      let affected = nextEvent.diff(prevEvent).affectedKeys();
+      return regData.get('eventId', '') == eventId
+        && prevReg is int
+        && prevReg > 0
+        && nextEvent.registeredCount is int
+        && nextEvent.registeredCount == prevReg - 1
+        && (
+          (
+            regData.get('checkedIn', null) == false
+            && affected.hasOnly(['registeredCount', 'updatedAt'])
+            && prevEvent.get('checkedInCount', 0) is int
+            && prevEvent.get('checkedInCount', 0) >= 0
+            && nextEvent.registeredCount >= prevEvent.get('checkedInCount', 0)
+          ) || (
+            regData.get('checkedIn', null) == true
+            && affected.hasOnly(['registeredCount', 'checkedInCount', 'updatedAt'])
+            && prevChecked is int
+            && prevChecked > 0
+            && nextEvent.checkedInCount is int
+            && nextEvent.checkedInCount == prevChecked - 1
+            && nextEvent.registeredCount >= nextEvent.checkedInCount
+          )
+        );
+    }
+
+    function verifyDeletedRegDocForEvent(eventId, regId, prevEvent, nextEvent) {
+      let regPath = /databases/$(database)/documents/registrations/$(regId);
+      return exists(regPath)
+        && !existsAfter(regPath)
+        && matchesDeletedRegDecrement(eventId, get(regPath).data, prevEvent, nextEvent);
+    }
+
+    function isDeletingRegForEvent(regId, eventId, prevEvent, nextEvent) {
+      return isValidEventId(eventId)
+        && isValidRegId(regId)
+        && verifyDeletedRegDocForEvent(eventId, regId, prevEvent, nextEvent);
+    }
+
+    function matchesDeletedRegStateUpdate(eventId, regData, prevEvent, nextEvent) {
+      let prevReg = prevEvent.get('registeredCount', -1);
+      let prevChecked = prevEvent.get('checkedInCount', -1);
+      return regData.get('eventId', '') == eventId
+        && prevReg is int
+        && prevReg > 0
+        && prevChecked is int
+        && prevChecked >= 0
+        && nextEvent.get('registeredCount', -1) is int
+        && nextEvent.get('registeredCount', -1) == prevReg - 1
+        && (
+          (
+            regData.get('checkedIn', null) == false
+            && nextEvent.get('checkedInCount', -1) == prevChecked
+          ) || (
+            regData.get('checkedIn', null) == true
+            && prevChecked > 0
+            && nextEvent.get('checkedInCount', -1) is int
+            && nextEvent.get('checkedInCount', -1) == prevChecked - 1
+          )
+        );
+    }
+
+    function verifyDeletedRegWithEventAfter(eventId, regData, prevEvent) {
+      let eventPath = /databases/$(database)/documents/events/$(eventId);
+      return existsAfter(eventPath)
+        && matchesDeletedRegStateUpdate(eventId, regData, prevEvent, getAfter(eventPath).data);
+    }
+
+    function verifyEventStateDeleteRegDoc(eventId, regId, prevEvent) {
+      let regPath = /databases/$(database)/documents/registrations/$(regId);
+      return exists(regPath)
+        && !existsAfter(regPath)
+        && verifyDeletedRegWithEventAfter(eventId, get(regPath).data, prevEvent);
+    }
+
+    function verifyEventStateDeleteUpdate(eventId, regId, prevEvent) {
+      let isAuthorized = prevEvent.get('organizerId', '') == request.auth.uid
+        || isExecutiveDoc(request.auth.uid);
+      return isAuthorized
+        && isValidEventId(eventId)
+        && isValidRegId(regId)
+        && verifyEventStateDeleteRegDoc(eventId, regId, prevEvent);
+    }
+
     // ---- Users ----
     match /users/{uid} {
       // Users can read their own profile; executives can read all profiles
@@ -651,7 +740,7 @@ service cloud.firestore {
         && hasValidPrivateAfter(eventId)
         && hasValidStateAfter(eventId);
 
-      // 3 strict, non-overlapping update branches:
+      // 4 strict, non-overlapping update branches:
       allow update: if (
         // Branch 1: Organizer/executive metadata edit (slug & counters immutable; capacity >= registeredCount)
         isSignedIn()
@@ -696,6 +785,19 @@ service cloud.firestore {
         && isNewRegForEvent(
           getAfter(/databases/$(database)/documents/eventState/$(eventId)).data.get('lastRegId', null),
           eventId
+        )
+      ) || (
+        // Branch 4: Organizer/executive atomic attendee removal counter decrement coupled via eventState.lastDeletedRegId
+        isSignedIn()
+        && (resource.data.get('organizerId', '') == request.auth.uid || isExecutiveDoc(request.auth.uid))
+        && isValidIsoTimestamp(request.resource.data.updatedAt)
+        && isValidEventId(eventId)
+        && existsAfter(/databases/$(database)/documents/eventState/$(eventId))
+        && isDeletingRegForEvent(
+          getAfter(/databases/$(database)/documents/eventState/$(eventId)).data.get('lastDeletedRegId', null),
+          eventId,
+          resource.data,
+          request.resource.data
         )
       );
 
@@ -799,6 +901,7 @@ service cloud.firestore {
         && isValidEventState(request.resource.data, eventId)
         && request.resource.data.lastRegId == null
         && request.resource.data.lastCheckedInRegId == null
+        && request.resource.data.get('lastDeletedRegId', null) == null
         && !exists(/databases/$(database)/documents/events/$(eventId))
         && existsAfter(/databases/$(database)/documents/events/$(eventId))
         && getAfter(/databases/$(database)/documents/events/$(eventId)).data.get('organizerId', '') == request.auth.uid;
@@ -823,6 +926,16 @@ service cloud.firestore {
             && verifyEventStateCheckInUpdate(
               eventId,
               request.resource.data.lastCheckedInRegId,
+              get(/databases/$(database)/documents/events/$(eventId)).data
+            )
+          ) || (
+            // Organizer/executive attendee removal coupling branch
+            isSignedIn()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastDeletedRegId', 'updatedAt'])
+            && request.resource.data.get('lastDeletedRegId', null) is string
+            && verifyEventStateDeleteUpdate(
+              eventId,
+              request.resource.data.get('lastDeletedRegId', ''),
               get(/databases/$(database)/documents/events/$(eventId)).data
             )
           )

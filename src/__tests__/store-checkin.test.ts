@@ -13,6 +13,7 @@ import {
   registerForEvent,
   checkInByTicketCode,
   listRegistrationsForEvent,
+  removeRegistration,
 } from '@/lib/store';
 import { COVER_THEMES } from '@/lib/utils';
 
@@ -194,5 +195,73 @@ describe('store demo-mode event, registration, and check-in flows', () => {
     await deleteEvent(evt1.id);
     expect(await getEventById(evt1.id)).toBeNull();
     expect(await listRegistrationsForEvent(evt1.id)).toHaveLength(0);
+  });
+
+  it('removes single pending or checked-in registrations and keeps counters and capacity accurate', async () => {
+    const evt = await createEvent({
+      title: 'Removal Test',
+      description: 'Testing seat release',
+      category: 'Seminar',
+      date: '2027-04-15',
+      startTime: '11:00',
+      endTime: '13:00',
+      venue: 'Room 101',
+      department: 'Computer Science',
+      capacity: 1,
+      coverColor: COVER_THEMES[0].value,
+      flyerUrl: 'https://example.com/flyer.jpg',
+      status: 'published',
+      organizerId: 'exec_1',
+      organizerName: 'Exec',
+      organizerEmail: 'exec@example.edu',
+      volunteerEmails: [],
+    });
+
+    const reg1 = await registerForEvent({
+      event: evt,
+      attendeeName: 'Fake Entry',
+      attendeeEmail: 'fake@example.edu',
+      contact: '024 111 0000',
+      program: 'Cybersecurity',
+    });
+
+    // Removing non-existent registration is a safe no-op
+    expect(await removeRegistration({ eventId: evt.id, registrationId: 'missing' })).toEqual({
+      deleted: false,
+      wasCheckedIn: false,
+    });
+
+    // Remove pending registration -> frees seat, keeps checkedInCount at 0
+    expect(await removeRegistration({ eventId: evt.id, registrationId: reg1.id })).toEqual({
+      deleted: true,
+      wasCheckedIn: false,
+    });
+    expect((await getEventById(evt.id))?.registeredCount).toBe(0);
+    expect((await getEventById(evt.id))?.checkedInCount).toBe(0);
+
+    // Same email can re-register cleanly now that the seat is open
+    const reg2 = await registerForEvent({
+      event: evt,
+      attendeeName: 'Real Attendee',
+      attendeeEmail: 'fake@example.edu',
+      contact: '024 222 0000',
+      program: 'Cybersecurity',
+    });
+
+    // Check in, then remove -> decrements both registeredCount and checkedInCount
+    await checkInByTicketCode({
+      rawCode: reg2.ticketCode,
+      checkedInBy: 'exec@example.edu',
+      expectedEventId: evt.id,
+    });
+    expect((await getEventById(evt.id))?.checkedInCount).toBe(1);
+
+    expect(await removeRegistration({ eventId: evt.id, registrationId: reg2.id })).toEqual({
+      deleted: true,
+      wasCheckedIn: true,
+    });
+    expect((await getEventById(evt.id))?.registeredCount).toBe(0);
+    expect((await getEventById(evt.id))?.checkedInCount).toBe(0);
+    expect(await listRegistrationsForEvent(evt.id)).toHaveLength(0);
   });
 });

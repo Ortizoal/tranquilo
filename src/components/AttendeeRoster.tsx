@@ -15,6 +15,7 @@ import {
   Clock,
   RotateCcw,
   GraduationCap,
+  Trash2,
 } from 'lucide-react';
 import type { CheckInResult } from '@/lib/store';
 import type { Registration } from '@/types';
@@ -33,8 +34,10 @@ interface AttendeeRosterProps {
   registrations: Registration[];
   isLive: boolean;
   refreshing: boolean;
+  canRemove?: boolean;
   onRefresh: () => Promise<void>;
   onCheckIn: (reg: Registration) => Promise<CheckInResult>;
+  onRemove?: (reg: Registration) => Promise<{ deleted: boolean; wasCheckedIn: boolean }>;
 }
 
 interface CheckInBanner {
@@ -62,8 +65,10 @@ export function AttendeeRoster({
   registrations,
   isLive,
   refreshing,
+  canRemove = false,
   onRefresh,
   onCheckIn,
+  onRemove,
 }: AttendeeRosterProps) {
   const isOnline = useSyncExternalStore(subscribeOnlineStatus, getOnlineSnapshot, () => true);
 
@@ -73,6 +78,7 @@ export function AttendeeRoster({
   const [letterFilter, setLetterFilter] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<RosterSortOrder>('alpha');
   const [checkingInId, setCheckingInId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
   const [banner, setBanner] = useState<CheckInBanner | null>(null);
 
   const totalCount = registrations.length;
@@ -125,7 +131,7 @@ export function AttendeeRoster({
   };
 
   const handleCheckInClick = async (reg: Registration) => {
-    if (reg.checkedIn || checkingInId) return;
+    if (reg.checkedIn || checkingInId || removingId) return;
     if (!isOnline) {
       setBanner({
         tone: 'error',
@@ -171,6 +177,55 @@ export function AttendeeRoster({
       });
     } finally {
       setCheckingInId(null);
+    }
+  };
+
+  const handleRemoveClick = async (reg: Registration) => {
+    if (!canRemove || !onRemove || checkingInId || removingId) return;
+    if (!isOnline) {
+      setBanner({
+        tone: 'error',
+        title: 'You appear to be offline',
+        detail: 'Reconnect to Wi-Fi or mobile data before removing an attendee.',
+      });
+      return;
+    }
+
+    const msg = reg.checkedIn
+      ? `Remove already checked-in attendee ${reg.attendeeName} (${reg.attendeeEmail})?\n\nBoth registered and checked-in counts will decrease by 1, and their QR ticket will stop working.`
+      : `Remove ${reg.attendeeName} (${reg.attendeeEmail}) from this event?\n\nTheir seat will immediately open up and their QR ticket will stop working.`;
+    if (!window.confirm(msg)) return;
+
+    setRemovingId(reg.id);
+    setBanner(null);
+    try {
+      const res = await onRemove(reg);
+      if (res.deleted) {
+        setBanner({
+          tone: 'success',
+          title: `${reg.attendeeName} removed`,
+          detail: res.wasCheckedIn
+            ? 'Seat freed and both registered and checked-in counts decremented by 1.'
+            : 'Seat freed and registered count decremented by 1. Their old QR code is now invalid.',
+        });
+      } else {
+        setBanner({
+          tone: 'warning',
+          title: 'Already removed',
+          detail: `${reg.attendeeName} was no longer on the attendee list.`,
+        });
+      }
+    } catch (err) {
+      setBanner({
+        tone: 'error',
+        title: 'Could not remove attendee',
+        detail:
+          err instanceof Error
+            ? err.message
+            : 'Permission or network error while removing attendee.',
+      });
+    } finally {
+      setRemovingId(null);
     }
   };
 
@@ -532,6 +587,8 @@ export function AttendeeRoster({
           <ul className="divide-y divide-slate-100 md:hidden">
             {filteredRegs.map((reg) => {
               const isBusy = checkingInId === reg.id;
+              const isRemoving = removingId === reg.id;
+              const anyBusy = checkingInId !== null || removingId !== null;
               return (
                 <li
                   key={reg.id}
@@ -582,26 +639,62 @@ export function AttendeeRoster({
                   </div>
 
                   {reg.checkedIn ? (
-                    <p className="pl-[52px] text-xs font-medium text-emerald-700">
-                      Checked in
-                      {reg.checkedInBy ? ` by ${reg.checkedInBy.split('@')[0]}` : ''}
-                    </p>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isBusy || checkingInId !== null || !isOnline}
-                      onClick={() => void handleCheckInClick(reg)}
-                      className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 active:scale-[0.99] disabled:opacity-60"
-                    >
-                      {isBusy ? (
-                        <>
-                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                          <span>Checking in...</span>
-                        </>
-                      ) : (
-                        <span>Check in</span>
+                    <div className="flex items-center justify-between gap-2 pl-[52px]">
+                      <p className="text-xs font-medium text-emerald-700">
+                        Checked in
+                        {reg.checkedInBy ? ` by ${reg.checkedInBy.split('@')[0]}` : ''}
+                      </p>
+                      {canRemove && onRemove && (
+                        <button
+                          type="button"
+                          disabled={anyBusy || !isOnline}
+                          onClick={() => void handleRemoveClick(reg)}
+                          aria-label={`Remove ${reg.attendeeName}`}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                        >
+                          {isRemoving ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>Remove</span>
+                        </button>
                       )}
-                    </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={anyBusy || !isOnline}
+                        onClick={() => void handleCheckInClick(reg)}
+                        className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 active:scale-[0.99] disabled:opacity-60"
+                      >
+                        {isBusy ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                            <span>Checking in...</span>
+                          </>
+                        ) : (
+                          <span>Check in</span>
+                        )}
+                      </button>
+                      {canRemove && onRemove && (
+                        <button
+                          type="button"
+                          disabled={anyBusy || !isOnline}
+                          onClick={() => void handleRemoveClick(reg)}
+                          aria-label={`Remove ${reg.attendeeName}`}
+                          title={`Remove ${reg.attendeeName}`}
+                          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                        >
+                          {isRemoving ? (
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </li>
               );
@@ -623,6 +716,8 @@ export function AttendeeRoster({
               <tbody className="divide-y divide-slate-100">
                 {filteredRegs.map((reg) => {
                   const isBusy = checkingInId === reg.id;
+                  const isRemoving = removingId === reg.id;
+                  const anyBusy = checkingInId !== null || removingId !== null;
                   return (
                     <tr
                       key={reg.id}
@@ -676,27 +771,45 @@ export function AttendeeRoster({
                         )}
                       </td>
                       <td className="whitespace-nowrap px-5 py-3.5 text-right">
-                        {reg.checkedIn ? (
-                          <span className="text-xs text-slate-400">
-                            {reg.checkedInBy ? `by ${reg.checkedInBy.split('@')[0]}` : 'Done'}
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isBusy || checkingInId !== null || !isOnline}
-                            onClick={() => void handleCheckInClick(reg)}
-                            className="inline-flex min-h-[36px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800 disabled:opacity-60"
-                          >
-                            {isBusy ? (
-                              <>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {reg.checkedIn ? (
+                            <span className="text-xs text-slate-400">
+                              {reg.checkedInBy ? `by ${reg.checkedInBy.split('@')[0]}` : 'Done'}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={anyBusy || !isOnline}
+                              onClick={() => void handleCheckInClick(reg)}
+                              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-teal-800 disabled:opacity-60"
+                            >
+                              {isBusy ? (
+                                <>
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                                  <span>Checking in...</span>
+                                </>
+                              ) : (
+                                <span>Check in</span>
+                              )}
+                            </button>
+                          )}
+                          {canRemove && onRemove && (
+                            <button
+                              type="button"
+                              disabled={anyBusy || !isOnline}
+                              onClick={() => void handleRemoveClick(reg)}
+                              aria-label={`Remove ${reg.attendeeName}`}
+                              title={`Remove ${reg.attendeeName}`}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                            >
+                              {isRemoving ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                                <span>Checking in...</span>
-                              </>
-                            ) : (
-                              <span>Check in</span>
-                            )}
-                          </button>
-                        )}
+                              ) : (
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
