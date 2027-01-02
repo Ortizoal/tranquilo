@@ -88,6 +88,40 @@ export function checkDailyEmailQuota(limit = 400): { allowed: boolean; retryAfte
   return checkRateLimit('global:daily-email', limit, 24 * 60 * 60 * 1000);
 }
 
+export function reserveDailyEmailQuota(
+  count: number,
+  limit = 400
+): { allowed: boolean; remaining: number; retryAfterSec: number } {
+  const windowMs = 24 * 60 * 60 * 1000;
+  const key = 'global:daily-email';
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const existing = rateBuckets.get(key);
+  const recent = existing ? existing.timestamps.filter((t) => t > cutoff) : [];
+  const needed = Math.max(0, Math.floor(count));
+
+  if (recent.length + needed > limit) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    rateBuckets.set(key, { timestamps: recent });
+    return {
+      allowed: false,
+      remaining: Math.max(0, limit - recent.length),
+      retryAfterSec,
+    };
+  }
+
+  for (let i = 0; i < needed; i++) {
+    recent.push(now);
+  }
+  rateBuckets.set(key, { timestamps: recent });
+  return {
+    allowed: true,
+    remaining: Math.max(0, limit - recent.length),
+    retryAfterSec: 0,
+  };
+}
+
 // ---------- Firebase Identity Toolkit & Firestore REST Verification ----------
 
 export function isServerFirebaseConfigured(): boolean {
@@ -148,6 +182,7 @@ type FirestoreField = {
   stringValue?: string;
   integerValue?: string;
   doubleValue?: number;
+  booleanValue?: boolean;
 };
 
 interface FirestoreDoc {
@@ -299,4 +334,61 @@ export async function isVolunteerAssignedToEvent(params: {
     cache: 'no-store',
   });
   return res.ok;
+}
+
+export interface VerifiedRegistrationRecord {
+  attendeeEmail: string;
+  attendeeName: string;
+  ticketCode: string;
+  checkedIn: boolean;
+}
+
+export async function fetchRegistrationsForEvent(params: {
+  eventId: string;
+  idToken: string;
+  limit?: number;
+}): Promise<VerifiedRegistrationRecord[]> {
+  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  if (!projectId) return [];
+
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents:runQuery`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.idToken}`,
+    },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'registrations' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'eventId' },
+            op: 'EQUAL',
+            value: { stringValue: params.eventId },
+          },
+        },
+        limit: params.limit ?? 500,
+      },
+    }),
+    cache: 'no-store',
+  });
+
+  if (!res.ok) {
+    throw new Error(`Firestore registrations read failed (${res.status})`);
+  }
+
+  const rows = (await res.json()) as Array<{ document?: FirestoreDoc }>;
+  const results: VerifiedRegistrationRecord[] = [];
+  for (const row of rows) {
+    const f = row.document?.fields;
+    if (!f) continue;
+    results.push({
+      attendeeEmail: getString(f, 'attendeeEmail'),
+      attendeeName: getString(f, 'attendeeName'),
+      ticketCode: getString(f, 'ticketCode'),
+      checkedIn: f.checkedIn?.booleanValue === true,
+    });
+  }
+  return results;
 }

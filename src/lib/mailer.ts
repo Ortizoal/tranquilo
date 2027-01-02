@@ -1,14 +1,7 @@
 import { Resend } from 'resend';
 import nodemailer, { type Transporter } from 'nodemailer';
 
-export function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
+export { escapeHtml } from './blast';
 
 export function getAppUrl(): string {
   const raw = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/$/, '');
@@ -35,6 +28,7 @@ export interface SendEmailInput {
   to: string;
   subject: string;
   html: string;
+  replyTo?: string;
   attachments?: EmailAttachment[];
 }
 
@@ -86,6 +80,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
       to: input.to,
       subject: input.subject,
       html: input.html,
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
       ...(input.attachments?.length
         ? {
             attachments: input.attachments.map((att) => ({
@@ -118,6 +113,7 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
       to: input.to,
       subject: input.subject,
       html: input.html,
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
       ...(input.attachments?.length
         ? {
             attachments: input.attachments.map((att) => ({

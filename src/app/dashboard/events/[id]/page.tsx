@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Pencil,
   ShieldCheck,
+  Mail,
 } from 'lucide-react';
 import {
   addVolunteerToEvent,
@@ -32,6 +33,7 @@ import { isFirebaseConfigured } from '@/lib/firebase';
 import { useAuth } from '@/components/AuthProvider';
 import { AttendeeRoster } from '@/components/AttendeeRoster';
 import { EditEventModal } from '@/components/EditEventModal';
+import { EventBlastModal } from '@/components/EventBlastModal';
 import type { EventVolunteer, Registration, TranquiloEvent } from '@/types';
 import {
   exportAttendeesCsv,
@@ -57,6 +59,7 @@ function ManageEventContent() {
   const [saveNotice, setSaveNotice] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [blastOpen, setBlastOpen] = useState(false);
 
   // Real-time Firestore listeners (only attach registrations/volunteers listeners once auth is settled)
   useEffect(() => {
@@ -350,6 +353,14 @@ function ManageEventContent() {
               </button>
               <button
                 type="button"
+                onClick={() => setBlastOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Email attendees</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => exportAttendeesCsv(event.title, registrations)}
                 disabled={registrations.length === 0}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
@@ -580,6 +591,16 @@ function ManageEventContent() {
             handleEventSaved(updated);
             setEditOpen(false);
           }}
+        />
+      )}
+
+      {/* Email Attendees Modal */}
+      {isOwnerOrExec && blastOpen && (
+        <EventBlastModal
+          event={event}
+          registrations={registrations}
+          senderEmail={user?.email || ''}
+          onClose={() => setBlastOpen(false)}
         />
       )}
 

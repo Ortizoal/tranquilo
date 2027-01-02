@@ -5,6 +5,7 @@ import {
   getClientIp,
   checkRateLimit,
   checkDailyEmailQuota,
+  reserveDailyEmailQuota,
 } from '@/lib/api-security';
 
 describe('escapeHtml', () => {
@@ -150,5 +151,23 @@ describe('checkRateLimit & checkDailyEmailQuota', () => {
   it('enforces daily email soft quota', () => {
     expect(checkDailyEmailQuota(1).allowed).toBe(true);
     expect(checkDailyEmailQuota(1).allowed).toBe(false);
+  });
+
+  it('reserves multi-recipient email quotas atomically without partial deduction', () => {
+    // Advance past the 24h window so previous test bucket entry expires
+    vi.advanceTimersByTime(24 * 60 * 60 * 1000 + 1_000);
+    expect(reserveDailyEmailQuota(4, 5)).toEqual({
+      allowed: true,
+      remaining: 1,
+      retryAfterSec: 0,
+    });
+    const blocked = reserveDailyEmailQuota(2, 5);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.remaining).toBe(1);
+    expect(reserveDailyEmailQuota(1, 5)).toEqual({
+      allowed: true,
+      remaining: 0,
+      retryAfterSec: 0,
+    });
   });
 });
