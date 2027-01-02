@@ -26,6 +26,7 @@ import {
   formatEventDate,
   formatTime,
   getShareableUrl,
+  slugify,
 } from '@/lib/utils';
 
 export default function DashboardPage() {
@@ -39,6 +40,7 @@ export default function DashboardPage() {
 
   // Create event form state
   const [title, setTitle] = useState('');
+  const [customSlug, setCustomSlug] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<EventCategory>('Workshop');
   const [date, setDate] = useState('2027-02-15');
@@ -152,6 +154,7 @@ export default function DashboardPage() {
 
       const createdEvent = await createEvent({
         title: title.trim(),
+        customSlug: customSlug.trim() || undefined,
         description: description.trim(),
         category,
         date,
@@ -197,6 +200,7 @@ export default function DashboardPage() {
       }
 
       setTitle('');
+      setCustomSlug('');
       setDescription('');
       setVenue('');
       setFlyerUrl('');
@@ -479,6 +483,33 @@ export default function DashboardPage() {
               placeholder="e.g. Annual Tech Symposium 2027"
               className="field-input mt-1 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
             />
+          </div>
+
+          <div>
+            <label htmlFor="evt-slug" className="block text-sm font-medium text-slate-700">
+              Custom link <span className="font-normal text-slate-400">(optional)</span>
+            </label>
+            <div className="mt-1 flex items-center rounded-xl border border-slate-300 bg-white focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600/20">
+              <span className="select-none rounded-l-xl border-r border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">
+                /e/
+              </span>
+              <input
+                id="evt-slug"
+                type="text"
+                value={customSlug}
+                onChange={(e) => setCustomSlug(e.target.value)}
+                placeholder={slugify(title) || 'annual-tech-symposium-2027'}
+                maxLength={60}
+                className="w-full rounded-r-xl border-0 bg-transparent px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              />
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Preview:{' '}
+              <span className="font-medium text-teal-700">
+                /e/{slugify(customSlug.trim()) || slugify(title) || 'event'}
+              </span>
+              {' · '}A short number or code is added only if this link is already taken.
+            </p>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">

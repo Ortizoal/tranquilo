@@ -15,9 +15,12 @@ describe('slugify', () => {
     expect(slugify('AI & Web Apps --- Workshop #1')).toBe('ai-web-apps-workshop-1');
   });
 
-  it('truncates slugs to 60 characters', () => {
+  it('truncates slugs to 60 characters without trailing hyphens', () => {
     const longTitle = 'Department '.repeat(12);
-    expect(slugify(longTitle).length).toBeLessThanOrEqual(60);
+    const result = slugify(longTitle);
+    expect(result.length).toBeLessThanOrEqual(60);
+    expect(result.endsWith('-')).toBe(false);
+    expect(slugify('---hello-world---')).toBe('hello-world');
   });
 
   it('returns empty string for punctuation-only input', () => {

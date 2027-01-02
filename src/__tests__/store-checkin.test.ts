@@ -304,4 +304,39 @@ describe('store demo-mode event, registration, and check-in flows', () => {
       await hasCheckInAccess({ ...baseUser, uid: 'student_uid', email: 'student@example.edu', role: 'attendee' })
     ).toBe(false);
   });
+
+  it('generates clean URL slugs without random suffixes and handles collisions cleanly', async () => {
+    const baseInput = {
+      title: 'Tech Girls 2027',
+      description: 'Annual summit',
+      category: 'Conference' as const,
+      date: '2027-05-01',
+      startTime: '09:00',
+      endTime: '14:00',
+      venue: 'Auditorium',
+      department: 'ISTSA',
+      capacity: 100,
+      coverColor: COVER_THEMES[0].value,
+      flyerUrl: 'https://example.com/flyer.jpg',
+      status: 'published' as const,
+      organizerId: 'owner_uid',
+      organizerName: 'Owner',
+      organizerEmail: 'owner@example.edu',
+      volunteerEmails: [],
+    };
+
+    const first = await createEvent(baseInput);
+    const second = await createEvent(baseInput);
+    const third = await createEvent(baseInput);
+    const fourth = await createEvent(baseInput);
+    const custom = await createEvent({ ...baseInput, customSlug: 'ATU Tech Girls!' });
+    const punctuationCustom = await createEvent({ ...baseInput, title: 'Data Summit', customSlug: '!!!' });
+
+    expect(first.slug).toBe('tech-girls-2027');
+    expect(second.slug).toBe('tech-girls-2027-2');
+    expect(third.slug).toBe('tech-girls-2027-3');
+    expect(fourth.slug).toMatch(/^tech-girls-2027-[a-z0-9]{4}$/);
+    expect(custom.slug).toBe('atu-tech-girls');
+    expect(punctuationCustom.slug).toBe('data-summit');
+  });
 });

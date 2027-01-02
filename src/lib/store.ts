@@ -311,12 +311,58 @@ export type CreateEventInput = Omit<
 > & {
   organizerEmail: string;
   volunteerEmails?: string[];
+  customSlug?: string;
 };
+
+function generateSlugSuffix(): string {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(4);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
+async function isSlugAvailable(slug: string, organizerId: string): Promise<boolean> {
+  const db = getFirebaseDb();
+  if (db) {
+    // Query events directly because eventSlugs/{slug} rules reject reads on non-existent docs.
+    const [publishedSnap, ownSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'events'),
+          where('slug', '==', slug),
+          where('status', '==', 'published'),
+          limit(1)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'events'),
+          where('slug', '==', slug),
+          where('organizerId', '==', organizerId),
+          limit(1)
+        )
+      ),
+    ]);
+    return publishedSnap.empty && ownSnap.empty;
+  }
+  return !readLocalEvents().some((e) => e.slug === slug);
+}
+
+async function resolveAvailableSlug(rawBase: string, organizerId: string): Promise<string> {
+  const baseSlug = slugify(rawBase) || 'event';
+  const candidates = [baseSlug, `${baseSlug}-2`, `${baseSlug}-3`];
+  for (const candidate of candidates) {
+    if (await isSlugAvailable(candidate, organizerId)) {
+      return candidate;
+    }
+  }
+  return `${baseSlug}-${generateSlugSuffix()}`;
+}
 
 export async function createEvent(input: CreateEventInput): Promise<TranquiloEvent> {
   const id = generateId('evt');
-  const baseSlug = slugify(input.title) || 'event';
-  const slug = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
+  const preferredBase = slugify(input.customSlug?.trim() || '') || slugify(input.title) || 'event';
+  let slug = await resolveAvailableSlug(preferredBase, input.organizerId);
   const now = new Date().toISOString();
   const normalizedOrganizerEmail = input.organizerEmail.trim().toLowerCase();
   const volunteerEmails = Array.from(
@@ -348,27 +394,42 @@ export async function createEvent(input: CreateEventInput): Promise<TranquiloEve
 
   const db = getFirebaseDb();
   if (db) {
-    // Atomically create public event, slug lock, private organizer metadata, and counter-coupling state
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'events', id), event);
-    batch.set(doc(db, 'eventSlugs', slug), {
-      slug,
-      eventId: id,
-      organizerId: input.organizerId,
-      createdAt: now,
-    });
-    batch.set(doc(db, 'eventPrivate', id), {
-      eventId: id,
-      organizerId: input.organizerId,
-      organizerEmail: normalizedOrganizerEmail,
-    });
-    batch.set(doc(db, 'eventState', id), {
-      eventId: id,
-      lastRegId: null,
-      lastCheckedInRegId: null,
-      updatedAt: now,
-    });
-    await batch.commit();
+    const commitEventBatch = async (targetSlug: string) => {
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'events', id), { ...event, slug: targetSlug });
+      batch.set(doc(db, 'eventSlugs', targetSlug), {
+        slug: targetSlug,
+        eventId: id,
+        organizerId: input.organizerId,
+        createdAt: now,
+      });
+      batch.set(doc(db, 'eventPrivate', id), {
+        eventId: id,
+        organizerId: input.organizerId,
+        organizerEmail: normalizedOrganizerEmail,
+      });
+      batch.set(doc(db, 'eventState', id), {
+        eventId: id,
+        lastRegId: null,
+        lastCheckedInRegId: null,
+        updatedAt: now,
+      });
+      await batch.commit();
+    };
+
+    try {
+      await commitEventBatch(slug);
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      // Another user's non-published event or a concurrent create may hold this slug;
+      // Firestore rejects batch.set() on an existing eventSlugs doc with permission-denied or already-exists.
+      if (code !== 'permission-denied' && code !== 'already-exists') {
+        throw err;
+      }
+      slug = `${preferredBase}-${generateSlugSuffix()}`;
+      event.slug = slug;
+      await commitEventBatch(slug);
+    }
 
     // Add initial volunteers into the protected subcollection after the event exists
     if (volunteerEmails.length > 0) {
