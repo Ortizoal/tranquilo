@@ -205,10 +205,14 @@ export interface VerifiedEventData {
   id: string;
   slug: string;
   title: string;
+  description: string;
+  category: string;
+  department: string;
   date: string;
   startTime: string;
   endTime: string;
   venue: string;
+  flyerUrl: string;
   capacity: number;
   registeredCount: number;
   status: string;
@@ -224,10 +228,14 @@ function parseEventDoc(doc: FirestoreDoc): VerifiedEventData | null {
     id,
     slug: getString(f, 'slug'),
     title: getString(f, 'title'),
+    description: getString(f, 'description'),
+    category: getString(f, 'category'),
+    department: getString(f, 'department'),
     date: getString(f, 'date'),
     startTime: getString(f, 'startTime'),
     endTime: getString(f, 'endTime'),
     venue: getString(f, 'venue'),
+    flyerUrl: getString(f, 'flyerUrl'),
     capacity: getNumber(f, 'capacity'),
     registeredCount: getNumber(f, 'registeredCount'),
     status: getString(f, 'status'),
