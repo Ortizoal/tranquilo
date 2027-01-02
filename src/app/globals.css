@@ -54,6 +54,13 @@ dialog::backdrop {
   container-type: inline-size;
 }
 
+/* Keep focused inputs visible above the docked mobile bottom tab bar */
+@media (max-width: 767px) {
+  html {
+    scroll-padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
 @media print {
   @page {
     margin: 14mm;

@@ -3,7 +3,7 @@ import { Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 import React, { Suspense } from 'react';
 import { AuthProvider } from '@/components/AuthProvider';
-import { Navbar } from '@/components/Navbar';
+import { Navbar, MobileBottomNav } from '@/components/Navbar';
 import { SetupBanner } from '@/components/SetupBanner';
 import { EmailVerifyBanner } from '@/components/EmailVerifyBanner';
 
@@ -22,6 +22,7 @@ export const viewport: Viewport = {
   themeColor: '#0d9488',
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
 };
 
 export const metadata: Metadata = {
@@ -133,6 +134,9 @@ export default function RootLayout({
               </p>
             </div>
           </footer>
+          <Suspense fallback={null}>
+            <MobileBottomNav />
+          </Suspense>
         </AuthProvider>
       </body>
     </html>

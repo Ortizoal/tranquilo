@@ -582,11 +582,11 @@ function ManageEventContent() {
         />
       )}
 
-      {/* Floating Scan QR Ticket button */}
+      {/* Floating Scan QR Ticket button (lifted above docked bottom nav on mobile) */}
       <Link
         href={`/checkin?eventId=${event.id}`}
         aria-label="Scan QR ticket"
-        className="no-print fixed bottom-5 right-5 z-30 inline-flex items-center gap-2 rounded-full bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-900/25 ring-1 ring-white/20 transition hover:bg-teal-800 active:scale-95"
+        className="no-print fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] right-4 z-30 inline-flex items-center gap-2 rounded-full bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-900/25 ring-1 ring-white/20 transition hover:bg-teal-800 active:scale-95 md:bottom-5 md:right-5"
       >
         <QrCode className="h-4 w-4" aria-hidden="true" />
         <span>Scan QR Ticket</span>
