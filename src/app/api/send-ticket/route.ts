@@ -11,6 +11,7 @@ import {
   isServerFirebaseConfigured,
 } from '@/lib/api-security';
 import { formatEventDate, formatTime } from '@/lib/utils';
+import { buildGoogleCalendarUrl, buildIcsContent } from '@/lib/calendar';
 
 const payloadSchema = z.object({
   attendeeName: z.string().trim().min(1).max(150),
@@ -105,6 +106,9 @@ export async function POST(req: Request) {
     let eventDate = data.eventDate || '';
     let eventStartTime = data.eventStartTime || '';
     let eventVenue = data.eventVenue || '';
+    let rawDate = '';
+    let rawStartTime = '';
+    let rawEndTime = '';
 
     if (isServerFirebaseConfigured()) {
       let verifiedEvent;
@@ -140,6 +144,9 @@ export async function POST(req: Request) {
       eventDate = formatEventDate(verifiedEvent.date);
       eventStartTime = formatTime(verifiedEvent.startTime);
       eventVenue = verifiedEvent.venue;
+      rawDate = verifiedEvent.date;
+      rawStartTime = verifiedEvent.startTime;
+      rawEndTime = verifiedEvent.endTime;
     }
 
     const qrPayload = JSON.stringify({
@@ -158,6 +165,21 @@ export async function POST(req: Request) {
 
     const appUrl = getAppUrl();
     const eventUrl = appUrl ? `${appUrl}/e/${encodeURIComponent(data.eventSlug)}` : '';
+    const calendarEvent =
+      rawDate && rawStartTime
+        ? {
+            title: eventTitle,
+            date: rawDate,
+            startTime: rawStartTime,
+            endTime: rawEndTime || undefined,
+            venue: eventVenue,
+            description: `Ticket Code: ${data.ticketCode}\nAttendee: ${data.attendeeName}`,
+            url: eventUrl || undefined,
+            uid: data.ticketCode,
+          }
+        : null;
+    const googleCalUrl = calendarEvent ? buildGoogleCalendarUrl(calendarEvent) : null;
+    const icsContent = calendarEvent ? buildIcsContent(calendarEvent) : null;
 
     const html = `
       <!doctype html>
@@ -192,7 +214,15 @@ export async function POST(req: Request) {
                   <p style="margin:12px 0 0;font-size:12px;color:#64748b;">Scan this QR code at the event check-in desk</p>
                 </div>
 
-                ${eventUrl ? `<p style="margin:24px 0 0;text-align:center;"><a href="${escapeHtml(eventUrl)}" style="display:inline-block;padding:10px 20px;background:#0f766e;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;">View Event Details</a></p>` : ''}
+                ${
+                  eventUrl || googleCalUrl
+                    ? `<p style="margin:24px 0 0;text-align:center;">
+                        ${googleCalUrl ? `<a href="${escapeHtml(googleCalUrl)}" style="display:inline-block;margin:4px 6px;padding:10px 18px;background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;">Add to Google Calendar</a>` : ''}
+                        ${eventUrl ? `<a href="${escapeHtml(eventUrl)}" style="display:inline-block;margin:4px 6px;padding:10px 18px;background:#0f766e;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;">View Event Details</a>` : ''}
+                      </p>`
+                    : ''
+                }
+                ${icsContent ? `<p style="margin:12px 0 0;text-align:center;font-size:12px;color:#64748b;">A calendar file (.ics) is also attached for Apple Calendar and Outlook.</p>` : ''}
               </td>
             </tr>
             <tr>
@@ -225,7 +255,17 @@ export async function POST(req: Request) {
           filename: `tranquilo-ticket-${data.ticketCode}.png`,
           content: qrBuffer,
           contentId: 'tranquilo-qr-ticket',
+          contentType: 'image/png',
         },
+        ...(icsContent
+          ? [
+              {
+                filename: `${data.eventSlug}.ics`,
+                content: Buffer.from(icsContent, 'utf-8'),
+                contentType: 'text/calendar; charset=utf-8; method=PUBLISH',
+              },
+            ]
+          : []),
       ],
     });
 

@@ -172,6 +172,7 @@ export interface VerifiedEventData {
   title: string;
   date: string;
   startTime: string;
+  endTime: string;
   venue: string;
   capacity: number;
   registeredCount: number;
@@ -190,6 +191,7 @@ function parseEventDoc(doc: FirestoreDoc): VerifiedEventData | null {
     title: getString(f, 'title'),
     date: getString(f, 'date'),
     startTime: getString(f, 'startTime'),
+    endTime: getString(f, 'endTime'),
     venue: getString(f, 'venue'),
     capacity: getNumber(f, 'capacity'),
     registeredCount: getNumber(f, 'registeredCount'),

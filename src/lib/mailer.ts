@@ -27,7 +27,8 @@ export function getAppUrl(): string {
 export interface EmailAttachment {
   filename: string;
   content: Buffer;
-  contentId: string;
+  contentId?: string;
+  contentType?: string;
 }
 
 export interface SendEmailInput {
@@ -90,7 +91,8 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
             attachments: input.attachments.map((att) => ({
               filename: att.filename,
               content: att.content,
-              contentId: att.contentId,
+              ...(att.contentId ? { contentId: att.contentId } : {}),
+              ...(att.contentType ? { contentType: att.contentType } : {}),
             })),
           }
         : {}),
@@ -121,7 +123,8 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
             attachments: input.attachments.map((att) => ({
               filename: att.filename,
               content: att.content,
-              cid: att.contentId,
+              ...(att.contentId ? { cid: att.contentId } : {}),
+              ...(att.contentType ? { contentType: att.contentType } : {}),
             })),
           }
         : {}),

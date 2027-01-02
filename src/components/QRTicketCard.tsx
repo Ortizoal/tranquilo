@@ -2,16 +2,27 @@
 
 import React, { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Calendar, Clock, MapPin, Download, Printer, CheckCircle2, Mail } from 'lucide-react';
+import {
+  Calendar,
+  CalendarPlus,
+  Clock,
+  MapPin,
+  Download,
+  Printer,
+  CheckCircle2,
+  Mail,
+} from 'lucide-react';
 import type { Registration } from '@/types';
-import { formatEventDate, formatTime } from '@/lib/utils';
+import { formatEventDate, formatTime, getShareableUrl } from '@/lib/utils';
+import { buildGoogleCalendarUrl, downloadIcsFile } from '@/lib/calendar';
 
 interface QRTicketCardProps {
   registration: Registration;
   emailMessage?: string;
+  eventEndTime?: string;
 }
 
-export function QRTicketCard({ registration, emailMessage }: QRTicketCardProps) {
+export function QRTicketCard({ registration, emailMessage, eventEndTime }: QRTicketCardProps) {
   const [qrUrl, setQrUrl] = useState<string>('');
 
   useEffect(() => {
@@ -29,6 +40,18 @@ export function QRTicketCard({ registration, emailMessage }: QRTicketCardProps) 
       .then(setQrUrl)
       .catch(console.error);
   }, [registration]);
+
+  const calendarEvent = {
+    title: registration.eventTitle,
+    date: registration.eventDate,
+    startTime: registration.eventStartTime,
+    endTime: eventEndTime,
+    venue: registration.eventVenue,
+    description: `Ticket Code: ${registration.ticketCode}\nAttendee: ${registration.attendeeName}`,
+    url: getShareableUrl(registration.eventSlug),
+    uid: registration.ticketCode,
+  };
+  const googleCalUrl = buildGoogleCalendarUrl(calendarEvent);
 
   const handleDownload = () => {
     if (!qrUrl) return;
@@ -98,6 +121,28 @@ export function QRTicketCard({ registration, emailMessage }: QRTicketCardProps) 
               {registration.ticketCode}
             </span>
           </div>
+
+          {googleCalUrl && (
+            <div className="no-print flex flex-wrap gap-2">
+              <a
+                href={googleCalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition hover:bg-teal-100"
+              >
+                <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Add to Google Calendar</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => downloadIcsFile(calendarEvent, `${registration.eventSlug}.ics`)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Save .ics</span>
+              </button>
+            </div>
+          )}
 
           {(emailMessage || registration.emailStatus) && (
             <div className="flex items-start gap-2 rounded-lg bg-teal-50 px-3 py-2 text-xs text-teal-900">

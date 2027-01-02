@@ -254,7 +254,11 @@ function EventShareContent() {
             </div>
           </div>
 
-          <QRTicketCard registration={ticket} emailMessage={emailMessage} />
+          <QRTicketCard
+            registration={ticket}
+            emailMessage={emailMessage}
+            eventEndTime={event.endTime}
+          />
 
           <div className="no-print flex flex-wrap justify-between gap-3">
             <button
